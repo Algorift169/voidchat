@@ -1,0 +1,9 @@
+:root {
+  --background:#09090f; --surface:#11111b; --surface-secondary:#191927;
+  --primary:#8b5cf6; --accent:#22d3ee; --text:#f4f4f5; --muted:#a1a1aa;
+  --border:#272738; --danger:#fb7185;
+  font-family:"Aptos","Trebuchet MS",sans-serif; color:var(--text); background:var(--background);
+}
+*{box-sizing:border-box} html,body,#app{height:100%;margin:0} body{overflow:hidden}
+button,input,textarea{font:inherit} button{cursor:pointer} button:disabled{cursor:not-allowed;opacity:.65}
+.brand-lockup{display:flex;align-items:center;gap:.65rem;font-weight:800;font-size:1.2rem}.brand-lockup img{width:38px;height:38px}

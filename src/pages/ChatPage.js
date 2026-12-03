@@ -1,0 +1,151 @@
+import { loadMessages, sendMessage, getGlobalRoom, subscribeToMessages } from '../services/chatService.js';
+import { reportMessage } from '../services/reportService.js';
+import { createPresence } from '../services/presenceService.js';
+import { formatMessageTime, formatDay } from '../utils/formatDate.js';
+import { supabase } from '../lib/supabaseClient.js';
+
+export async function ChatPage({ profile, onLogout }) {
+  const room = await getGlobalRoom();
+  if (!room) throw new Error('Global Chat room is not available.');
+
+  const root = document.createElement('main');
+  root.className = 'chat-shell';
+  root.innerHTML = `
+    <aside class="sidebar">
+      <div class="brand-lockup"><img src="/assets/logo.svg" alt="" /><span>VoidChat</span></div>
+      <nav><button class="room-link active"><span class="room-icon">#</span><span>${room.name}</span></button></nav>
+      <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
+      <div class="current-user"><div class="avatar">${profile.username.slice(0, 1).toUpperCase()}</div><div><strong>${profile.username}</strong><span>Online</span></div><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
+    </aside>
+    <section class="chat-area">
+      <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><div class="header-count"><span></span><strong>0 online</strong></div></header>
+      <div class="message-scroll" aria-live="polite"><button class="load-more" hidden>Load older messages</button><div class="messages"></div></div>
+      <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message Global Chat" aria-label="Message"></textarea><div class="composer-meta"><span class="char-count">0 / 2000</span><button class="send-button" type="submit" aria-label="Send message">Send</button></div></form>
+    </section>`;
+
+  const scroll = root.querySelector('.message-scroll');
+  const messagesEl = root.querySelector('.messages');
+  const loadMore = root.querySelector('.load-more');
+  const form = root.querySelector('.composer');
+  const textarea = form.content;
+  const charCount = root.querySelector('.char-count');
+  const sendButton = root.querySelector('.send-button');
+  const ids = new Set();
+  let oldestCreatedAt = null;
+
+  function renderMessage(message, prepend = false) {
+    if (ids.has(message.id)) return;
+    ids.add(message.id);
+    const article = document.createElement('article');
+    article.className = `message${message.sender_id === profile.id ? ' own' : ''}`;
+    article.dataset.id = message.id;
+    const initial = message.username?.slice(0, 1).toUpperCase() || '?';
+    article.innerHTML = `
+      <div class="message-avatar">${initial}</div>
+      <div class="message-body">
+        <div class="message-meta"><strong>${escapeHtml(message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
+        <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
+      </div>
+      ${message.is_deleted ? '' : `<button class="report-button" title="Report message" aria-label="Report message">Report</button>`}`;
+    article.querySelector('.report-button')?.addEventListener('click', async () => {
+      const reason = window.prompt('Why are you reporting this message?');
+      if (!reason?.trim()) return;
+      try {
+        await reportMessage(message.id, reason.trim());
+        window.alert('Report submitted.');
+      } catch (error) {
+        window.alert(error.message || 'Unable to submit report.');
+      }
+    });
+    prepend ? messagesEl.prepend(article) : messagesEl.appendChild(article);
+  }
+
+  async function initialLoad() {
+    const messages = await loadMessages(room.id);
+    messages.forEach(renderMessage);
+    if (messages.length) oldestCreatedAt = messages[0].created_at;
+    loadMore.hidden = messages.length < 50;
+    scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  loadMore.addEventListener('click', async () => {
+    if (!oldestCreatedAt) return;
+    loadMore.disabled = true;
+    const older = await loadMessages(room.id, oldestCreatedAt);
+    if (older.length) oldestCreatedAt = older[0].created_at;
+    older.reverse().forEach((message) => {
+      if (!ids.has(message.id)) {
+        const oldScrollHeight = scroll.scrollHeight;
+        renderMessage(message, true);
+        scroll.scrollTop += scroll.scrollHeight - oldScrollHeight;
+      }
+    });
+    loadMore.hidden = older.length < 50;
+    loadMore.disabled = false;
+  });
+
+  textarea.addEventListener('input', () => {
+    textarea.style.height = 'auto';
+    textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`;
+    charCount.textContent = `${textarea.value.length} / 2000`;
+  });
+
+  textarea.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const content = textarea.value.trim();
+    if (!content) return;
+    sendButton.disabled = true;
+    sendButton.textContent = 'Sending…';
+    try {
+      await sendMessage(room.id, content);
+      textarea.value = '';
+      textarea.style.height = 'auto';
+      charCount.textContent = '0 / 2000';
+    } catch (error) {
+      window.alert(error.message || 'Unable to send message.');
+    } finally {
+      sendButton.disabled = false;
+      sendButton.textContent = 'Send';
+    }
+  });
+
+  root.querySelector('.logout-button').addEventListener('click', onLogout);
+  await initialLoad();
+
+  const realtime = subscribeToMessages(room.id, async (payload) => {
+    const { data } = await supabase.from('chat_history').select('*').eq('id', payload.new.id).maybeSingle();
+    if (data) {
+      renderMessage(data);
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+  });
+
+  const presence = createPresence(room.id, profile, (users) => {
+    const unique = [...new Map(users.map((user) => [user.id, user])).values()];
+    root.querySelector('.online-count').textContent = unique.length;
+    root.querySelector('.header-count strong').textContent = `${unique.length} online`;
+    root.querySelector('.online-users').innerHTML = unique.map((user) =>
+      `<li><span class="online-dot"></span><span>${escapeHtml(user.username)}</span></li>`
+    ).join('');
+  });
+
+  root.cleanup = async () => {
+    await supabase.removeChannel(realtime);
+    await supabase.removeChannel(presence);
+  };
+
+  return root;
+}
+
+function escapeHtml(value) {
+  const element = document.createElement('div');
+  element.textContent = String(value);
+  return element.innerHTML;
+}

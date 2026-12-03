@@ -1,0 +1,45 @@
+# VoidChat Database
+
+## Execution order
+Run each file in the Supabase SQL Editor in this order:
+
+1. `01_schema.sql`
+2. `02_constraints_indexes.sql`
+3. `03_rls_policies.sql`
+4. `04_database_functions.sql`
+5. `05_triggers.sql`
+6. `06_views.sql`
+7. `07_realtime.sql`
+8. `08_seed_data.sql`
+
+The SQL files are deliberately separate from JavaScript. Run them once against the target Supabase project. The realtime file checks whether the table is already published before adding it.
+
+## File responsibilities
+- Schema: core tables and foreign keys.
+- Constraints/indexes: validation, uniqueness, performance indexes.
+- RLS: authenticated ownership and moderator policy enforcement.
+- Functions: timestamp automation, moderator authorization, and owned message insertion.
+- Triggers: protects profile identity and privilege fields.
+- Views: chat history, user activity, and moderation statistics with `security_invoker`.
+- Realtime: safe publication setup.
+- Seed: Global Chat room only.
+
+## Authentication files
+Registration and login are implemented in Edge Functions because public Supabase password auth uses email or phone. Each account receives an internal synthetic email (`normalized@voidchat.local`) that is never exposed in the interface. Supabase Auth owns password hashing and sessions.
+
+Password recovery is not implemented because no real email address is collected.
+
+## Academic demonstrations
+Execute files in `queries/` one at a time in the SQL Editor:
+- `01_authentication.sql`: profile lookup and normalized username design.
+- `02_message_operations.sql`: SELECT, INSERT, UPDATE, DELETE patterns.
+- `03_joins.sql`: INNER JOIN and LEFT JOIN.
+- `04_aggregation.sql`: COUNT, GROUP BY, HAVING, UTC grouping.
+- `05_subqueries.sql`: scalar and set subqueries.
+- `06_moderation.sql`: report joins and pending review data.
+- `07_analytics.sql`: totals, ranking, views, transaction rollback.
+
+The `$1` placeholders in the transaction example must be replaced with real UUID values in an authenticated SQL session. SQL that is commented is a demonstration pattern rather than an automatically safe insert/update/delete run.
+
+## Security verification
+Enable RLS and test with at least two authenticated accounts. Verify that one account cannot insert a message with another account's `sender_id`, cannot update account status or role, cannot read another user's private reports, and cannot update report status unless granted moderator/admin role through server-side SQL.

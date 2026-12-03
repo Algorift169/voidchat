@@ -20,6 +20,7 @@ async function renderSession(session) {
     cleanup = null;
     renderedUserId = null;
     app.replaceChildren(LandingPage({ onLogin: login, onRegister: register }));
+    rendering = false;
     return;
   }
 

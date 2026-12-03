@@ -43,6 +43,24 @@ npm run dev
 
 Supabase-managed `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are available to deployed Edge Functions.
 
+## GitHub Pages deployment
+
+1. In GitHub, open **Settings > Pages** and set **Source** to **GitHub Actions**.
+2. Open **Settings > Secrets and variables > Actions > Variables**.
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as repository variables.
+4. Push to `main`; the workflow deploys `dist` to `https://algorift169.github.io/voidchat/`.
+
+The Vite base is relative, so the production build also works at repository subpaths and custom root domains.
+
+## Vercel deployment
+
+1. Import the GitHub repository in Vercel.
+2. Use the detected Vite framework; the build command is `npm run build` and output directory is `dist`.
+3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the Vercel environment variables.
+4. Redeploy after changing environment variables.
+
+`vercel.json` forwards application routes to `index.html`. A custom domain can be attached in the Vercel project settings.
+
 ## SQL documentation
 
 See [database/README.md](database/README.md) for execution order, RLS, views, indexes, realtime, and controlled academic demonstrations.

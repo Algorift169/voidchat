@@ -12,7 +12,7 @@ export async function ChatPage({ profile, onLogout }) {
   root.className = 'chat-shell';
   root.innerHTML = `
     <aside class="sidebar">
-      <div class="brand-lockup"><img src="/assets/logo.svg" alt="" /><span>VoidChat</span></div>
+      <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
       <nav><button class="room-link active"><span class="room-icon">#</span><span>${room.name}</span></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
       <div class="current-user"><div class="avatar">${profile.username.slice(0, 1).toUpperCase()}</div><div><strong>${profile.username}</strong><span>Online</span></div><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>

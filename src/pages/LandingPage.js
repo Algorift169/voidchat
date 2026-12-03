@@ -5,7 +5,7 @@ export function LandingPage({ onLogin, onRegister }) {
   root.className = 'auth-shell';
   root.innerHTML = `
     <section class="auth-intro">
-      <div class="brand-lockup"><img src="/assets/logo.svg" alt="" /><span>VoidChat</span></div>
+      <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
       <h1>Talk Without Identity.</h1>
       <p>A quiet, shared room for conversation without profiles, followers, or personal details.</p>
     </section>

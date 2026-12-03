@@ -33,8 +33,9 @@ export async function sendMessage(roomId, content) {
 }
 
 export function subscribeToMessages(roomId, onMessage) {
+  const mountId = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
   return supabase
-    .channel(`room:${roomId}`)
+    .channel(`room:${roomId}:${mountId}`)
     .on('postgres_changes', {
       event: 'INSERT',
       schema: 'public',

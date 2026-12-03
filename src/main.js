@@ -8,11 +8,17 @@ import { register, login, logout, onAuthState, getSession, getProfile } from './
 
 const app = document.querySelector('#app');
 let cleanup = null;
+let renderedUserId = null;
+let rendering = false;
 
 async function renderSession(session) {
+  if (rendering) return;
+  if (session && renderedUserId === session.user.id) return;
+  rendering = true;
   if (!session) {
     if (cleanup) await cleanup();
     cleanup = null;
+    renderedUserId = null;
     app.replaceChildren(LandingPage({ onLogin: login, onRegister: register }));
     return;
   }
@@ -26,10 +32,13 @@ async function renderSession(session) {
     const chat = await ChatPage({ profile, onLogout: logout });
     app.replaceChildren(chat);
     cleanup = chat.cleanup;
+    renderedUserId = session.user.id;
   } catch (error) {
     app.replaceChildren(LandingPage({ onLogin: login, onRegister: register }));
     const message = app.querySelector('.form-message');
     if (message) message.textContent = error.message || 'Unable to load VoidChat.';
+  } finally {
+    rendering = false;
   }
 }
 

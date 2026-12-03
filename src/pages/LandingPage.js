@@ -14,10 +14,10 @@ export function LandingPage({ onLogin, onRegister }) {
         <button class="auth-tab active" data-tab="login">Sign in</button>
         <button class="auth-tab" data-tab="register">Sign up</button>
       </div>
-      <form id="auth-form" novalidate>
-        <label>Username<input name="username" autocomplete="username" maxlength="24" required /></label>
-        <label>Password<div class="password-wrap"><input name="password" type="password" autocomplete="current-password" maxlength="72" required /><button type="button" class="password-toggle" aria-label="Show password">Show</button></div></label>
-        <label class="confirm-field" hidden>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" maxlength="72" /></label>
+      <form id="auth-form" autocomplete="off" novalidate>
+        <label>Username<input name="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="24" required /></label>
+        <label>Password<div class="password-wrap"><input name="password" type="password" autocomplete="off" maxlength="72" required /><button type="button" class="password-toggle" aria-label="Show password">Show</button></div></label>
+        <label class="confirm-field" hidden>Confirm password<input name="confirmPassword" type="password" autocomplete="off" maxlength="72" /></label>
         <p class="form-message" role="alert"></p>
         <button class="primary-button" type="submit">Sign in</button>
       </form>
@@ -30,11 +30,16 @@ export function LandingPage({ onLogin, onRegister }) {
   const message = root.querySelector('.form-message');
   const submit = root.querySelector('.primary-button');
 
+  form.reset();
+  form.username.value = '';
+  form.password.value = '';
+  form.confirmPassword.value = '';
+
   tabs.forEach((tab) => tab.addEventListener('click', () => {
     mode = tab.dataset.tab;
     tabs.forEach((item) => item.classList.toggle('active', item === tab));
     confirm.hidden = mode === 'login';
-    form.password.autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    form.password.autocomplete = 'off';
     submit.textContent = mode === 'login' ? 'Sign in' : 'Create account';
     message.textContent = '';
   }));

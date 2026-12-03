@@ -50,6 +50,9 @@ Deno.serve(async (request) => {
 
     if (profileError) {
       await admin.auth.admin.deleteUser(data.user.id);
+      if (profileError.code === '23505') {
+        return json({ error: 'That username is already taken.' }, 409);
+      }
       return json({ error: `Profile creation failed: ${profileError.message}` }, 400);
     }
 

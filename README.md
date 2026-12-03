@@ -67,7 +67,9 @@ See [database/README.md](database/README.md) for execution order, RLS, views, in
 
 ## Security and limitations
 
-- Passwords are hashed by Supabase Auth and are never stored in public tables.
+- Passwords are submitted over HTTPS to Supabase Auth for verification and hashing. Public tables never store passwords or password hashes. Supabase Auth stores only credential hashes in its protected Auth schema.
+- Authentication forms disable browser autocomplete hints and reset their fields when the auth page mounts. Passwords may still be retained by an individual browser or password manager based on user settings outside the application.
+- Usernames are normalized to lowercase and enforced as unique in both the public profile schema and the synthetic Supabase Auth identity.
 - Messages are readable in PostgreSQL. The system does not provide end-to-end encryption.
 - HTTPS and Supabase-managed encryption-at-rest protect transport and storage at their respective layers.
 - RLS protects exposed public tables; Edge Functions use the service role only for account administration and profile creation.

@@ -30,7 +30,7 @@ Deno.serve(async (request) => {
     const url = Deno.env.get('SUPABASE_URL')!;
     const serviceRole = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const admin = createClient(url, serviceRole, { auth: { persistSession: false } });
-    const email = `${normalized}@voidchat.local`;
+    const email = `${normalized}@users.voidchat.invalid`;
     const login = await admin.auth.signInWithPassword({ email, password });
 
     if (login.error || !login.data.session) {

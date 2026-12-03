@@ -1,15 +1,25 @@
 import { supabase } from '../lib/supabaseClient.js';
 
+async function edgeError(error, fallback) {
+  if (error?.context instanceof Response) {
+    try {
+      const body = await error.context.clone().json();
+      if (body?.error) return body.error;
+    } catch (_ignored) {}
+  }
+  return error?.message || fallback;
+}
+
 export async function register(username, password) {
   const { data, error } = await supabase.functions.invoke('username-signup', { body: { username, password } });
-  if (error) throw new Error(data?.error || error.message || 'Unable to create account.');
+  if (error) throw new Error(await edgeError(error, 'Unable to create account.') );
   if (data?.session) await supabase.auth.setSession(data.session);
   return data;
 }
 
 export async function login(username, password) {
   const { data, error } = await supabase.functions.invoke('username-login', { body: { username, password } });
-  if (error) throw new Error(data?.error || error.message || 'Invalid username or password.');
+  if (error) throw new Error(await edgeError(error, 'Invalid username or password.') );
   if (!data?.session) throw new Error(data?.error || 'Invalid username or password.');
   await supabase.auth.setSession(data.session);
   return data;

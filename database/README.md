@@ -5,10 +5,10 @@ Run each file in the Supabase SQL Editor in this order:
 
 1. `01_schema.sql`
 2. `02_constraints_indexes.sql`
-3. `03_rls_policies.sql`
-4. `04_database_functions.sql`
-5. `05_triggers.sql`
-6. `06_views.sql`
+3. `04_database_functions.sql`
+4. `06_views.sql`
+5. `03_rls_policies.sql`
+6. `05_triggers.sql`
 7. `07_realtime.sql`
 8. `08_seed_data.sql`
 

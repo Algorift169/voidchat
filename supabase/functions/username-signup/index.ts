@@ -23,17 +23,22 @@ Deno.serve(async (request) => {
     const serviceRole = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
     const admin = createClient(url, serviceRole, { auth: { persistSession: false } });
 
-    const { data: existing } = await admin.from('profiles').select('id').eq('username_normalized', normalized).maybeSingle();
+    const { data: existing, error: lookupError } = await admin
+      .from('profiles')
+      .select('id')
+      .eq('username_normalized', normalized)
+      .maybeSingle();
+    if (lookupError) return json({ error: `Profile lookup failed: ${lookupError.message}` }, 500);
     if (existing) return json({ error: 'That username is already taken.' }, 409);
 
-    const email = `${normalized}@voidchat.local`;
+    const email = `${normalized}@users.voidchat.invalid`;
     const { data, error } = await admin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
       user_metadata: { voidchat_username: normalized }
     });
-    if (error) return json({ error: 'Unable to create account.' }, 400);
+    if (error) return json({ error: `Auth account creation failed: ${error.message}` }, 400);
 
     const { error: profileError } = await admin.from('profiles').insert({
       id: data.user.id,
@@ -45,7 +50,7 @@ Deno.serve(async (request) => {
 
     if (profileError) {
       await admin.auth.admin.deleteUser(data.user.id);
-      return json({ error: 'Unable to create account.' }, 400);
+      return json({ error: `Profile creation failed: ${profileError.message}` }, 400);
     }
 
     const login = await admin.auth.signInWithPassword({ email, password });

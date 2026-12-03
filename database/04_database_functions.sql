@@ -34,7 +34,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'authentication required'; end if;
   if char_length(p_content) not between 1 and 2000 then raise exception 'invalid message length'; end if;
-  if btrim(p_content) = '' then raise exception 'message cannot be blank'; end;
+  if btrim(p_content) = '' then raise exception 'message cannot be blank'; end if;
   insert into public.messages(room_id, sender_id, content)
   values (p_room_id, auth.uid(), btrim(p_content))
   returning * into sent;

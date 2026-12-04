@@ -129,8 +129,11 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     menu.className = 'chat-context-menu';
     menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>';
     const rect = trigger.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
-    menu.style.top = `${rect.bottom + 6}px`;
+    const left = Math.min(Math.max(8, rect.right - 170), window.innerWidth - 178);
+    const menuHeight = 84;
+    const top = rect.bottom + menuHeight > window.innerHeight ? Math.max(8, rect.top - menuHeight - 6) : rect.bottom + 6;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
     document.body.appendChild(menu);
     menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
       const content = prompt('Edit message', message.content);
@@ -242,6 +245,11 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   }
 
   root.querySelector('.open-profile-details').addEventListener('click', openProfile);
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('.chat-context-menu') && !event.target.closest('.universal-message-menu')) {
+      document.querySelector('.chat-context-menu')?.remove();
+    }
+  });
   await initialLoad();
 
   const realtime = subscribeToMessages(room.id, async (payload) => {

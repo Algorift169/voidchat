@@ -1,4 +1,4 @@
-import { getPrivateConversations, getPrivateMessages, deletePrivateConversation, markPrivateConversationRead, updatePrivateMessageStatus, privateConversationId } from '../services/privateChatService.js';
+import { getPrivateConversations, getPrivateMessages, deletePrivateConversation, markPrivateConversationRead, updatePrivateMessageStatus, updatePrivateMessage, deletePrivateMessage, privateConversationId } from '../services/privateChatService.js';
 import { conversationChannel, sendPrivateBroadcast } from '../services/privateRealtimeService.js';
 import { supabase } from '../lib/supabaseClient.js';
 import { formatMessageTime } from '../utils/formatDate.js';
@@ -61,8 +61,45 @@ export async function PrivateChatPage({ profile, initialRecipient = null }) {
 
     async function renderMessages() {
       const messages = await getPrivateMessages(conversation.conversationId || conversation.conversation_id);
-      messagesEl.innerHTML = messages.map((message) => `<article class="private-message ${message.direction}"><p>${escapeHtml(message.content)}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time></article>`).join('');
+      messagesEl.innerHTML = messages.map((message) => `<article class="private-message ${message.direction}" data-message-id="${escapeHtml(message.message_id)}"><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time>${message.direction === 'outgoing' && !message.deleted ? '<button class="private-message-menu" aria-label="Message actions">⋯</button>' : ''}</article>`).join('');
+      messagesEl.querySelectorAll('.private-message-menu').forEach((button) => {
+        const article = button.closest('.private-message');
+        const message = messages.find((item) => item.message_id === article.dataset.messageId);
+        button.addEventListener('click', (event) => openPrivateMessageMenu(message, event.currentTarget));
+      });
       scroll.scrollTop = scroll.scrollHeight;
+    }
+
+    async function openPrivateMessageMenu(message, trigger) {
+      document.querySelector('.chat-context-menu')?.remove();
+      const menu = document.createElement('div');
+      menu.className = 'chat-context-menu';
+      menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
+      const rect = trigger.getBoundingClientRect();
+      const left = Math.min(Math.max(8, rect.right - 170), window.innerWidth - 178);
+      const menuHeight = 126;
+      const top = rect.bottom + menuHeight > window.innerHeight ? Math.max(8, rect.top - menuHeight - 6) : rect.bottom + 6;
+      menu.style.left = `${left}px`;
+      menu.style.top = `${top}px`;
+      document.body.appendChild(menu);
+      menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
+        const edited = prompt('Edit private message', message.content);
+        if (edited?.trim()) await updatePrivateMessage(message.message_id, { content: edited.trim() });
+        await renderMessages();
+        menu.remove();
+      });
+      menu.querySelector('[data-action="unsend"]').addEventListener('click', async () => {
+        if (!confirm('Unsend this private message?')) return;
+        await updatePrivateMessage(message.message_id, { deleted:true, content:'' });
+        await renderMessages();
+        menu.remove();
+      });
+      menu.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+        if (!confirm('Delete this message locally?')) return;
+        await deletePrivateMessage(message.message_id);
+        await renderMessages();
+        menu.remove();
+      });
     }
 
     await renderMessages();

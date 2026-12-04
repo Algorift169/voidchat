@@ -90,6 +90,32 @@ export async function updatePrivateMessageStatus(messageId, status) {
   db.close();
 }
 
+export async function updatePrivateMessage(messageId, updates) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = transaction(db, ['messages'], 'readwrite');
+    const store = tx.objectStore('messages');
+    store.get(messageId).onsuccess = (event) => {
+      const message = event.target.result;
+      if (message) store.put({ ...message, ...updates, edited_at: new Date().toISOString() });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function deletePrivateMessage(messageId) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = transaction(db, ['messages'], 'readwrite');
+    tx.objectStore('messages').delete(messageId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
 export async function markPrivateConversationRead(conversationId) {
   const db = await openDatabase();
   await new Promise((resolve, reject) => {

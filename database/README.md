@@ -11,6 +11,7 @@ Run each file in the Supabase SQL Editor in this order:
 6. `05_triggers.sql`
 7. `07_realtime.sql`
 8. `08_seed_data.sql`
+9. `09_security_hardening.sql`
 
 The SQL files are deliberately separate from JavaScript. Run them once against the target Supabase project. The realtime file checks whether the table is already published before adding it.
 

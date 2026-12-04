@@ -28,6 +28,7 @@ VoidChat is a pseudonymous global chat application built for a DBMS course. It u
 - Enable Presence; this feature does not require permanent presence records.
 - Keep `SUPABASE_SERVICE_ROLE_KEY` only in Edge Function server secrets. Never add it to Vite environment variables.
 - Set moderator/admin roles only with SQL or the Supabase dashboard. The frontend has no role-management control.
+- Set an Edge Function secret named `VOIDCHAT_ALLOWED_ORIGINS` containing comma-separated frontend origins, such as `https://algorift169.github.io,https://yourdomain.com`. The functions already allow the GitHub Pages and local development origins.
 
 ## Edge Function deployment
 

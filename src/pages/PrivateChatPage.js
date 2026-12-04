@@ -3,7 +3,7 @@ import { conversationChannel, sendPrivateBroadcast } from '../services/privateRe
 import { supabase } from '../lib/supabaseClient.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 
-export async function PrivateChatPage({ profile, initialRecipient = null }) {
+export async function PrivateChatPage({ profile, initialRecipient = null, onUnreadChange = null }) {
   const root = document.createElement('section');
   root.className = 'private-chat-page';
   root.innerHTML = `<aside class="private-conversation-list"><header><h1>Private Chat</h1></header><div class="private-conversations"></div></aside><div class="private-empty"><h2>Select a conversation</h2><p>Open someone from Universal Chat to start a direct message.</p></div>`;
@@ -14,6 +14,8 @@ export async function PrivateChatPage({ profile, initialRecipient = null }) {
 
   async function refreshConversations() {
     const conversations = await getPrivateConversations();
+    onUnreadChange?.(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
+    onUnreadChange?.(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
     if (!conversations.length) {
       list.innerHTML = '<div class="private-empty-list">No conversations yet</div>';
       return;
@@ -45,6 +47,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null }) {
     if (channelSetup) await supabase.removeChannel(channelSetup.channel);
     root.querySelector('.private-chat-window')?.remove();
     await markPrivateConversationRead(conversation.conversation_id);
+    await refreshConversations();
 
     const recipient = { id: conversation.recipient_id, username: conversation.recipient_username, avatar_url: conversation.recipient_avatar_url };
     active = { conversationId: conversation.conversation_id, recipient };
@@ -128,7 +131,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null }) {
         created_at: payload.created_at,
         direction: 'incoming',
         status: 'delivered',
-        read: true
+        read: false
       });
       await renderMessages();
       await markPrivateConversationRead(active.conversationId);

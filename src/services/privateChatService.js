@@ -40,7 +40,7 @@ export async function savePrivateMessage(message) {
       };
       conversation.last_message = message.content;
       conversation.last_message_at = message.created_at;
-      conversation.unread = message.direction === 'incoming' ? (conversation.unread || 0) + (message.read ? 0 : 1) : (conversation.unread || 0);
+      conversation.unread = message.direction === 'incoming' ? (message.read ? (conversation.unread || 0) : (conversation.unread || 0) + 1) : (conversation.unread || 0);
       conversationStore.put(conversation);
     };
     tx.oncomplete = () => resolve();

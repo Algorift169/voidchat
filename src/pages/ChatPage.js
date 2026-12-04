@@ -7,6 +7,7 @@ import { ProfileSettingsModal } from './ProfileSettingsPage.js';
 import { PrivateChatPage } from './PrivateChatPage.js';
 import { RoomsPage } from './RoomsPage.js';
 import { getProfileById } from '../services/profileService.js';
+import { getPrivateConversations } from '../services/privateChatService.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -18,7 +19,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   root.innerHTML = `
     <aside class="sidebar">
       <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
-      <nav class="communication-nav"><button class="section-nav active" data-section="universal"><span class="room-icon">#</span><span>Universal Chat</span></button><button class="section-nav" data-section="private"><span class="room-icon">@</span><span>Private Chat</span></button><button class="section-nav" data-section="rooms"><span class="room-icon">◫</span><span>Rooms</span></button></nav>
+      <nav class="communication-nav"><button class="section-nav active" data-section="universal"><span class="room-icon">#</span><span>Universal Chat</span></button><button class="section-nav" data-section="private"><span class="room-icon">@</span><span>Private Chat</span><b class="private-unread-dot" hidden></b></button><button class="section-nav" data-section="rooms"><span class="room-icon">◫</span><span>Rooms</span></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
@@ -163,6 +164,19 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     menu.querySelector('[data-action="clear"]').addEventListener('click', () => { if (confirm('Clear Universal Chat view on this device?')) { messagesEl.innerHTML=''; ids.clear(); } menu.remove(); });
   });
 
+  async function initializePrivateUnreadBadge() {
+    try {
+      const conversations = await getPrivateConversations();
+      updatePrivateUnreadBadge(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
+    } catch (_error) {}
+  }
+
+  function updatePrivateUnreadBadge(count) {
+    const badge = root.querySelector('.private-unread-dot');
+    if (!badge) return;
+    badge.hidden = count <= 0;
+  }
+
   const chatArea = root.querySelector('.chat-area');
   let activeContent = chatArea;
   let activeSectionCleanup = null;
@@ -187,7 +201,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       activeSectionCleanup = rooms.cleanup || null;
       return;
     }
-    const privatePage = await PrivateChatPage({ profile });
+    const privatePage = await PrivateChatPage({ profile, onUnreadChange: updatePrivateUnreadBadge });
     activeContent.replaceWith(privatePage);
     activeContent = privatePage;
     activeSectionCleanup = privatePage.cleanup || null;
@@ -237,7 +251,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       menu.remove();
       root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item.dataset.section === 'private'));
       if (activeSectionCleanup) await activeSectionCleanup();
-      const privatePage = await PrivateChatPage({ profile, initialRecipient: user });
+      const privatePage = await PrivateChatPage({ profile, initialRecipient: user, onUnreadChange: updatePrivateUnreadBadge });
       activeContent.replaceWith(privatePage);
       activeContent = privatePage;
       activeSectionCleanup = privatePage.cleanup || null;
@@ -245,6 +259,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   }
 
   root.querySelector('.open-profile-details').addEventListener('click', openProfile);
+  initializePrivateUnreadBadge();
   document.addEventListener('click', (event) => {
     if (!event.target.closest('.chat-context-menu') && !event.target.closest('.universal-message-menu')) {
       document.querySelector('.chat-context-menu')?.remove();

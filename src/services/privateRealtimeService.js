@@ -7,6 +7,7 @@ export function conversationChannel(profile, recipient, onMessage, onDelivered =
   const channel = supabase.channel(channelName, { config: { broadcast: { self: false } } });
 
   channel.on('broadcast', { event: 'message' }, ({ payload }) => {
+    if (payload.conversation_id !== conversationId) return;
     if (payload.sender_id !== recipient.id || payload.recipient_id !== profile.id) return;
     onMessage(payload);
   });

@@ -13,7 +13,7 @@ export function conversationChannel(profile, recipient, onMessage, onDelivered =
   });
 
   channel.on('broadcast', { event: 'delivered' }, ({ payload }) => {
-    if (payload.recipient_id !== recipient.id && payload.sender_id !== profile.id) return;
+    if (payload.conversation_id && payload.conversation_id !== conversationId) return;
     onDelivered?.(payload);
   });
 
@@ -21,6 +21,18 @@ export function conversationChannel(profile, recipient, onMessage, onDelivered =
     if (status === 'SUBSCRIBED') channel.track?.({ user_id: profile.id });
   });
   return { channel, conversationId };
+}
+
+export function privateInboxChannel(profile, onMessage) {
+  const channel = supabase.channel(`private-inbox:${profile.id}`, {
+    config: { broadcast: { self: false } }
+  });
+  channel.on('broadcast', { event: 'message' }, ({ payload }) => {
+    if (payload.recipient_id !== profile.id) return;
+    onMessage(payload);
+  });
+  channel.subscribe();
+  return channel;
 }
 
 export async function sendPrivateBroadcast(channel, profile, recipient, content) {
@@ -31,6 +43,7 @@ export async function sendPrivateBroadcast(channel, profile, recipient, content)
     sender_id: profile.id,
     recipient_id: recipient.id,
     sender_username: profile.display_name || profile.username,
+    sender_avatar_url: profile.avatar_url || null,
     recipient_username: recipient.display_name || recipient.username,
     recipient_avatar_url: recipient.avatar_url || null,
     content,
@@ -42,6 +55,12 @@ export async function sendPrivateBroadcast(channel, profile, recipient, content)
 
   await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
   const status = await channel.send({ type: 'broadcast', event: 'message', payload: message });
+  const inboxChannel = supabase.channel(`private-inbox:${recipient.id}`);
+  await new Promise((resolve) => inboxChannel.subscribe((inboxStatus) => {
+    if (inboxStatus === 'SUBSCRIBED') resolve();
+  }));
+  await inboxChannel.send({ type: 'broadcast', event: 'message', payload: message });
+  await supabase.removeChannel(inboxChannel);
   if (status !== 'ok') {
     message.status = 'failed';
     await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });

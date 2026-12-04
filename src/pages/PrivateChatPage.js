@@ -122,19 +122,21 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     channelSetup = conversationChannel(profile, recipient, async (payload) => {
       await savePrivateMessage({
         message_id: payload.message_id,
-        conversation_id: active.conversationId,
+        conversation_id: privateConversationId(profile.id, payload.sender_id),
         sender_id: payload.sender_id,
-        recipient_id: payload.recipient_id,
-        recipient_username: profile.username,
-        recipient_avatar_url: profile.avatar_url || null,
+        recipient_id: payload.sender_id,
+        recipient_username: payload.sender_username || 'Unknown',
+        recipient_avatar_url: payload.sender_avatar_url || null,
         content: payload.content,
         created_at: payload.created_at,
         direction: 'incoming',
         status: 'delivered',
-        read: false
+        read: active?.conversationId === privateConversationId(profile.id, payload.sender_id)
       });
       await renderMessages();
-      await markPrivateConversationRead(active.conversationId);
+      if (active?.conversationId === privateConversationId(profile.id, payload.sender_id)) {
+        await markPrivateConversationRead(active.conversationId);
+      }
       await refreshConversations();
       channelSetup.channel.send({ type:'broadcast', event:'delivered', payload:{ message_id:payload.message_id, sender_id:payload.sender_id, recipient_id:payload.recipient_id } });
     }, async (payload) => {

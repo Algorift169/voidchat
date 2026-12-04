@@ -28,20 +28,28 @@ export async function savePrivateMessage(message) {
   const db = await openDatabase();
   await new Promise((resolve, reject) => {
     const tx = transaction(db, ['messages', 'conversations'], 'readwrite');
-    tx.objectStore('messages').put(message);
-    const conversationStore = tx.objectStore('conversations');
-    conversationStore.get(message.conversation_id).onsuccess = (event) => {
-      const existing = event.target.result;
-      const conversation = existing || {
-        conversation_id: message.conversation_id,
-        recipient_id: message.recipient_id,
-        recipient_username: message.recipient_username,
-        recipient_avatar_url: message.recipient_avatar_url || null
+    const messagesStore = tx.objectStore('messages');
+    messagesStore.get(message.message_id).onsuccess = (event) => {
+      const existingMessage = event.target.result;
+      if (existingMessage) {
+        messagesStore.put({ ...existingMessage, ...message });
+        return;
+      }
+      messagesStore.put(message);
+      const conversationStore = tx.objectStore('conversations');
+      conversationStore.get(message.conversation_id).onsuccess = (event) => {
+        const existing = event.target.result;
+        const conversation = existing || {
+          conversation_id: message.conversation_id,
+          recipient_id: message.recipient_id,
+          recipient_username: message.recipient_username,
+          recipient_avatar_url: message.recipient_avatar_url || null
+        };
+        conversation.last_message = message.content;
+        conversation.last_message_at = message.created_at;
+        conversation.unread = message.direction === 'incoming' ? (message.read ? (conversation.unread || 0) : (conversation.unread || 0) + 1) : (conversation.unread || 0);
+        conversationStore.put(conversation);
       };
-      conversation.last_message = message.content;
-      conversation.last_message_at = message.created_at;
-      conversation.unread = message.direction === 'incoming' ? (message.read ? (conversation.unread || 0) : (conversation.unread || 0) + 1) : (conversation.unread || 0);
-      conversationStore.put(conversation);
     };
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);

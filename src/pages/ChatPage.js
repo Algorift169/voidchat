@@ -7,7 +7,8 @@ import { ProfileSettingsModal } from './ProfileSettingsPage.js';
 import { PrivateChatPage } from './PrivateChatPage.js';
 import { RoomsPage } from './RoomsPage.js';
 import { getProfileById } from '../services/profileService.js';
-import { getPrivateConversations } from '../services/privateChatService.js';
+import { privateInboxChannel } from '../services/privateRealtimeService.js';
+import { getPrivateConversations, savePrivateMessage, privateConversationId } from '../services/privateChatService.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -172,10 +173,13 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   }
 
   function updatePrivateUnreadBadge(count) {
-    const badge = root.querySelector('.private-unread-dot');
+    const badge = document.querySelector('.private-unread-dot');
     if (!badge) return;
     badge.hidden = count <= 0;
   }
+  window.addEventListener('voidchat-private-unread', (event) => {
+    updatePrivateUnreadBadge(event.detail.count);
+  });
 
   const chatArea = root.querySelector('.chat-area');
   let activeContent = chatArea;
@@ -275,6 +279,24 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     }
   });
 
+  const privateInbox = privateInboxChannel(profile, async (payload) => {
+    await savePrivateMessage({
+      message_id: payload.message_id,
+      conversation_id: privateConversationId(profile.id, payload.sender_id),
+      sender_id: payload.sender_id,
+      recipient_id: payload.sender_id,
+      recipient_username: payload.sender_username || 'Unknown',
+      recipient_avatar_url: payload.sender_avatar_url || null,
+      content: payload.content,
+      created_at: payload.created_at,
+      direction: 'incoming',
+      status: 'delivered',
+      read: false
+    });
+    const conversations = await getPrivateConversations();
+    updatePrivateUnreadBadge(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
+  });
+
   const presence = createPresence(room.id, profile, (users) => {
     const unique = [...new Map(users.map((user) => [user.id, user])).values()];
     root.querySelector('.online-count').textContent = unique.length;
@@ -285,6 +307,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   });
 
   root.cleanup = async () => {
+    await supabase.removeChannel(privateInbox);
     await supabase.removeChannel(realtime);
     await supabase.removeChannel(presence);
   };

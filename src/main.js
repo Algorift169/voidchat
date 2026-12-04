@@ -3,6 +3,7 @@ import './styles/auth.css';
 import './styles/chat.css';
 import './styles/responsive.css';
 import './styles/profile.css';
+import './styles/sections.css';
 import { LandingPage } from './pages/LandingPage.js';
 import { ChatPage } from './pages/ChatPage.js';
 import { register, login, logout, onAuthState, getSession, getProfile } from './services/authService.js';

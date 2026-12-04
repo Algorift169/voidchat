@@ -128,6 +128,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   root.addEventListener('voidchat-room-back', (event) => {
     activeContent = event.detail.page;
   });
+  root.querySelectorAll('.section-nav').forEach((button) => button.classList.toggle('active', button.dataset.section === 'universal'));
   root.querySelectorAll('.section-nav').forEach((button) => button.addEventListener('click', async () => {
     root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item === button));
     if (activeSectionCleanup) await activeSectionCleanup();

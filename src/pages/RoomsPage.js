@@ -1,4 +1,6 @@
-import { createRoom, joinRoom, getMyRooms, getRoomMembers, loadRoomMessages, sendRoomMessage, subscribeToRoomMessages } from '../services/roomService.js';
+import { createRoom, joinRoom, getMyRooms, getRoomMembers } from '../services/roomService.js';
+import { getRoomMessages, saveRoomMessage } from '../services/roomChatStorageService.js';
+import { roomBroadcastChannel, sendRoomBroadcast } from '../services/roomRealtimeService.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 import { supabase } from '../lib/supabaseClient.js';
 
@@ -85,28 +87,29 @@ async function RoomChatPage({ profile, room }) {
   const ids = new Set();
 
   function renderMessage(message) {
-    if (ids.has(message.id)) return;
-    ids.add(message.id);
+    const id = message.message_id || message.id;
+    if (ids.has(id)) return;
+    ids.add(id);
     const article = document.createElement('article');
     article.className = `room-message${message.sender_id === profile.id ? ' own' : ''}`;
-    article.innerHTML = `<strong>${escapeHtml(message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.is_deleted ? 'Message deleted.' : message.content)}</p><time>${formatMessageTime(message.created_at)}</time>`;
+    article.innerHTML = `<strong>${escapeHtml(message.sender_username || message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.content)}</p><time>${formatMessageTime(message.created_at)}</time>`;
     messagesEl.appendChild(article);
   }
 
-  const history = await loadRoomMessages(room.id);
+  const history = await getRoomMessages(room.id);
   history.forEach(renderMessage);
   scroll.scrollTop = scroll.scrollHeight;
 
-  const realtime = subscribeToRoomMessages(room.id, async (payload) => {
-    const { data } = await supabase.from('room_messages').select('id, room_id, sender_id, content, created_at, is_deleted, profiles(username, display_name, avatar_url)').eq('id', payload.new.id).maybeSingle();
-    if (data) renderMessage({ ...data, username:data.profiles?.username, display_name:data.profiles?.display_name, avatar_url:data.profiles?.avatar_url });
+  const realtime = roomBroadcastChannel(profile, room.id, async (payload) => {
+    await saveRoomMessage({ ...payload, direction: 'incoming' });
+    renderMessage(payload);
   });
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const content = form.content.value.trim();
     if (!content) return;
-    try { await sendRoomMessage(room.id, content); form.reset(); }
+    try { await sendRoomBroadcast(realtime, profile, room.id, content); form.reset(); await getRoomMessages(room.id).then((messages) => messages.forEach(renderMessage)); }
     catch (error) { window.alert(error.message || 'Unable to send message.'); }
   });
 

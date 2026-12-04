@@ -52,31 +52,3 @@ export async function getRoomMembers(roomId) {
   return (data || []).map((row) => row.profiles).filter(Boolean);
 }
 
-export async function loadRoomMessages(roomId, before) {
-  let query = supabase
-    .from('room_messages')
-    .select('id, room_id, sender_id, content, created_at, is_deleted, profiles(username, display_name, avatar_url)')
-    .eq('room_id', roomId)
-    .order('created_at', { ascending: false })
-    .limit(50);
-  if (before) query = query.lt('created_at', before);
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data || []).reverse().map((message) => ({ ...message, username: message.profiles?.username, display_name: message.profiles?.display_name, avatar_url: message.profiles?.avatar_url }));
-}
-
-export async function sendRoomMessage(roomId, content) {
-  const { data, error } = await supabase.rpc('send_room_message', {
-    p_room_id: roomId,
-    p_content: content
-  });
-  if (error) throw error;
-  return data;
-}
-
-export function subscribeToRoomMessages(roomId, onMessage) {
-  const topic = `room-messages:${roomId}:${crypto.randomUUID()}`;
-  return supabase.channel(topic)
-    .on('postgres_changes', { event:'INSERT', schema:'public', table:'room_messages', filter:`room_id=eq.${roomId}` }, onMessage)
-    .subscribe();
-}

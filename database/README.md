@@ -21,6 +21,7 @@ Run each file in the Supabase SQL Editor in this order:
 16. `migrations/13_universal_chat_cleanup.sql`
 17. `migrations/14_room_functions.sql`
 18. `migrations/15_room_local_chat.sql`
+19. `migrations/16_fix_room_rls_recursion.sql`
 
 ## Communication sections
 

@@ -1,5 +1,5 @@
-import { createRoom, joinRoom, getMyRooms, getRoomMembers } from '../services/roomService.js';
-import { getRoomMessages, saveRoomMessage } from '../services/roomChatStorageService.js';
+import { createRoom, joinRoom, getMyRooms, getRoomMembers, leaveRoom, deleteRoom, updateRoomProfile, uploadRoomAvatar } from '../services/roomService.js';
+import { getRoomMessages, saveRoomMessage, deleteRoomMessages, deleteRoomMessage, updateRoomMessage } from '../services/roomChatStorageService.js';
 import { roomBroadcastChannel, sendRoomBroadcast } from '../services/roomRealtimeService.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 import { supabase } from '../lib/supabaseClient.js';
@@ -21,10 +21,17 @@ export async function RoomsPage({ profile }) {
         return;
       }
       grid.innerHTML = rooms.map((room) => `
-        <button class="room-card" data-room-id="${room.id}">
-          <div class="room-card-icon">#</div><div><h2>${escapeHtml(room.room_name)}</h2><p>${room.member_count} member${room.member_count === 1 ? '' : 's'}</p></div>
-        </button>`).join('');
-      grid.querySelectorAll('.room-card').forEach((card) => card.addEventListener('click', () => openRoom(rooms.find((room) => room.id === card.dataset.roomId))));
+        <article class="room-card" data-room-id="${room.id}">
+          <button class="room-card-open"><div class="room-card-icon">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div><div><h2>${escapeHtml(room.room_name)}</h2><p>${room.member_count} member${room.member_count === 1 ? '' : 's'}</p></div></button>
+          <button class="room-card-menu" aria-label="Room menu" title="Room menu">⋯</button>
+        </article>`).join('');
+      grid.querySelectorAll('.room-card-open').forEach((button) => button.addEventListener('click', () => openRoom(rooms.find((room) => room.id === button.closest('.room-card').dataset.roomId))));
+      grid.querySelectorAll('.room-card-menu').forEach((button) => button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const card = button.closest('.room-card');
+        const room = rooms.find((item) => item.id === card.dataset.roomId);
+        openRoomMenu(room, button);
+      }));
     } catch (error) {
       grid.innerHTML = `<div class="error-state">${escapeHtml(error.message || 'Unable to load rooms.')}</div>`;
     }
@@ -59,10 +66,31 @@ export async function RoomsPage({ profile }) {
   root.querySelector('[data-action="join"]').addEventListener('click', () => {
     showModal('Join room', '<label>Room ID<input name="room_code" maxlength="64" autocomplete="off" /></label>', 'Join', async (form) => {
       const room = await joinRoom(form.room_code.value);
+      await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:profile.id, type:'notice', content:`@${profile.username} joined the room`, created_at:new Date().toISOString() });
       await refresh();
       openRoom(room);
     });
   });
+
+  function openRoomMenu(room, trigger) {
+    document.querySelector('.chat-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.className = 'chat-context-menu';
+    menu.innerHTML = `<button data-action="open">Open room</button>${room.owner_id === profile.id ? '<button data-action="delete">Delete room</button>' : '<button data-action="leave">Leave room</button>'}`;
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
+    menu.style.top = `${rect.bottom + 6}px`;
+    document.body.appendChild(menu);
+    menu.querySelector('[data-action="open"]').addEventListener('click', () => { menu.remove(); openRoom(room); });
+    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => {
+      if (!confirm('Leave this room?')) return;
+      try { await leaveRoom(room.id); await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:profile.id, type:'notice', content:`@${profile.username} left the room`, created_at:new Date().toISOString() }); menu.remove(); await deleteRoomMessages(room.id); await refresh(); } catch (error) { alert(error.message || 'Unable to leave room.'); }
+    });
+    menu.querySelector('[data-action="delete"]')?.addEventListener('click', async () => {
+      if (!confirm('Delete this room and remove membership for all users?')) return;
+      try { await deleteRoom(room.id); menu.remove(); await deleteRoomMessages(room.id); await refresh(); } catch (error) { alert(error.message || 'Unable to delete room.'); }
+    });
+  }
 
   async function openRoom(room) {
     root.replaceWith(await RoomChatPage({ profile, room }));
@@ -77,7 +105,7 @@ async function RoomChatPage({ profile, room }) {
   root.className = 'room-chat-page';
   const members = await getRoomMembers(room.id);
   root.innerHTML = `
-    <header class="room-chat-header"><button class="room-back">←</button><button class="room-info-button"><div><h1>${escapeHtml(room.room_name)}</h1><p>${members.length} member${members.length === 1 ? '' : 's'}</p></div></button></header>
+    <header class="room-chat-header"><button class="room-back" aria-label="Back">←</button><button class="room-info-button"><div class="room-header-avatar">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div><div><h1>${escapeHtml(room.room_name)}</h1><p>${members.length} member${members.length === 1 ? '' : 's'}</p></div></button><button class="room-chat-menu" aria-label="Room menu">⋯</button></header>
     <div class="room-message-scroll"><div class="room-messages"></div></div>
     <form class="room-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message room"></textarea><button type="submit">Send</button></form>`;
 
@@ -92,13 +120,51 @@ async function RoomChatPage({ profile, room }) {
     ids.add(id);
     const article = document.createElement('article');
     article.className = `room-message${message.sender_id === profile.id ? ' own' : ''}`;
-    article.innerHTML = `<strong>${escapeHtml(message.sender_username || message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.content)}</p><time>${formatMessageTime(message.created_at)}</time>`;
+    article.innerHTML = `${message.type === 'notice' ? `<p class="room-notice">${escapeHtml(message.content)}</p>` : `<strong>${escapeHtml(message.sender_username || message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)}</time>`}${message.sender_id === profile.id && message.type !== 'notice' ? '<button class="room-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+    article.querySelector('.room-message-menu')?.addEventListener('click', (event) => openRoomMessageMenu(message, event.currentTarget));
     messagesEl.appendChild(article);
   }
 
   const history = await getRoomMessages(room.id);
+  if (!history.length && profile.id === room.owner_id) {
+    await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:room.owner_id, type:'notice', content:`@${profile.username} created the room`, created_at:new Date().toISOString() });
+  }
   history.forEach(renderMessage);
   scroll.scrollTop = scroll.scrollHeight;
+
+  function openRoomMessageMenu(message, trigger) {
+    document.querySelector('.chat-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.className = 'chat-context-menu';
+    menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
+    menu.style.top = `${rect.bottom + 6}px`;
+    document.body.appendChild(menu);
+    menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
+      const edited = prompt('Edit message', message.content);
+      if (edited?.trim()) {
+        await updateRoomMessage(message.message_id, { content:edited.trim() });
+        await refreshLocalMessages();
+      }
+      menu.remove();
+    });
+    menu.querySelectorAll('[data-action="unsend"], [data-action="delete"]').forEach((button) => button.addEventListener('click', async () => {
+      if (button.dataset.action === 'delete' && !confirm('Delete this message locally?')) return;
+      if (button.dataset.action === 'unsend' && !confirm('Unsend this message?')) return;
+      if (button.dataset.action === 'unsend') await updateRoomMessage(message.message_id, { deleted:true, content:'' });
+      else await deleteRoomMessage(message.message_id);
+      await refreshLocalMessages();
+      menu.remove();
+    }));
+  }
+
+  async function refreshLocalMessages() {
+    messagesEl.innerHTML = '';
+    ids.clear();
+    (await getRoomMessages(room.id)).forEach(renderMessage);
+    scroll.scrollTop = scroll.scrollHeight;
+  }
 
   const realtime = roomBroadcastChannel(profile, room.id, async (payload) => {
     await saveRoomMessage({ ...payload, direction: 'incoming' });
@@ -113,6 +179,21 @@ async function RoomChatPage({ profile, room }) {
     catch (error) { window.alert(error.message || 'Unable to send message.'); }
   });
 
+  root.querySelector('.room-chat-menu').addEventListener('click', (event) => {
+    document.querySelector('.chat-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.className = 'chat-context-menu';
+    menu.innerHTML = `<button data-action="profile">Room profile</button><button data-action="delete-chat">Delete local chat</button>${room.owner_id === profile.id ? '<button data-action="delete-room">Delete room</button>' : '<button data-action="leave">Leave room</button>'}`;
+    const rect = event.currentTarget.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
+    menu.style.top = `${rect.bottom + 6}px`;
+    document.body.appendChild(menu);
+    menu.querySelector('[data-action="profile"]').addEventListener('click', () => { menu.remove(); root.querySelector('.room-info-button').click(); });
+    menu.querySelector('[data-action="delete-chat"]').addEventListener('click', async () => { if (confirm('Delete this room chat from this device?')) { await deleteRoomMessages(room.id); await refreshLocalMessages(); menu.remove(); } });
+    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => { if (confirm('Delete this room for all users?')) { await deleteRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); const roomsPage = await RoomsPage({ profile }); root.replaceWith(roomsPage); } });
+    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => { if (confirm('Leave this room?')) { await leaveRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); const roomsPage = await RoomsPage({ profile }); root.replaceWith(roomsPage); } });
+  });
+
   root.querySelector('.room-back').addEventListener('click', async () => {
     const roomsPage = await RoomsPage({ profile });
     root.dispatchEvent(new CustomEvent('voidchat-room-back', { bubbles:true, detail:{ page: roomsPage } }));
@@ -122,9 +203,14 @@ async function RoomChatPage({ profile, room }) {
     const owner = members.find((member) => member.id === room.owner_id);
     const backdrop = document.createElement('div');
     backdrop.className = 'room-modal-backdrop';
-    backdrop.innerHTML = `<section class="room-modal room-info-modal"><header><h2>${escapeHtml(room.room_name)}</h2><button class="room-modal-close">×</button></header><dl><dt>Room ID</dt><dd><code>${escapeHtml(room.room_code)}</code></dd><dt>Creator</dt><dd>${escapeHtml(owner?.display_name || owner?.username || 'Unknown')}</dd><dt>Members</dt><dd>${members.length}</dd><dt>Created</dt><dd>${new Date(room.created_at).toLocaleString()}</dd></dl><button class="primary-button copy-room-code">Copy Room ID</button></section>`;
+    backdrop.innerHTML = `<section class="room-modal room-info-modal"><header><h2>${escapeHtml(room.room_name)}</h2><button class="room-modal-close">×</button></header><div class="room-profile-editor"><div class="room-profile-avatar">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div>${room.owner_id === profile.id ? '<label class="room-avatar-upload">Change room picture<input name="room_avatar" type="file" accept="image/jpeg,image/png,image/webp,image/gif" /></label>' : ''}</div><dl><dt>Room ID</dt><dd><code>${escapeHtml(room.room_code)}</code></dd><dt>Creator</dt><dd>${escapeHtml(owner?.display_name || owner?.username || 'Unknown')}</dd><dt>Members</dt><dd>${members.length}</dd><dt>Created</dt><dd>${new Date(room.created_at).toLocaleString()}</dd></dl><button class="primary-button copy-room-code">Copy Room ID</button></section>`;
     backdrop.querySelector('.room-modal-close').addEventListener('click', () => backdrop.remove());
     backdrop.querySelector('.copy-room-code').addEventListener('click', async () => { await navigator.clipboard.writeText(room.room_code); backdrop.querySelector('.copy-room-code').textContent = 'Copied'; });
+    backdrop.querySelector('input[name="room_avatar"]')?.addEventListener('change', async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try { const url = await uploadRoomAvatar(room.id, file); const updated = await updateRoomProfile(room.id, { room_avatar_url:url }); Object.assign(room, updated); backdrop.querySelector('.room-profile-avatar').innerHTML = `<img src="${escapeHtml(url)}" alt="" />`; } catch (error) { alert(error.message || 'Unable to update room picture.'); }
+    });
     document.body.appendChild(backdrop);
   });
 

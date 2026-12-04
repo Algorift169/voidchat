@@ -23,7 +23,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
     <section class="chat-area">
-      <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><div class="header-count"><span></span><strong>0 online</strong></div></header>
+      <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><button class="universal-chat-menu" aria-label="Chat menu">⋯</button><div class="header-count"><span></span><strong>0 online</strong></div></header>
       <div class="message-scroll" aria-live="polite"><button class="load-more" hidden>Load older messages</button><div class="messages"></div></div>
       <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message Global Chat" aria-label="Message"></textarea><div class="composer-meta"><span class="char-count">0 / 2000</span><button class="send-button" type="submit" aria-label="Send message">Send</button></div></form>
     </section>`;
@@ -51,7 +51,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         <div class="message-meta"><strong>${escapeHtml(message.display_name || message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
         <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
       </div>
-      ${message.is_deleted ? '' : `<button class="report-button" title="Report message" aria-label="Report message">Report</button>`}`;
+      ${message.is_deleted ? '' : `<button class="report-button" title="Report message" aria-label="Report message">Report</button>`}${message.sender_id === profile.id && !message.is_deleted ? '<button class="universal-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
     article.querySelector('.report-button')?.addEventListener('click', async () => {
       const reason = window.prompt('Why are you reporting this message?');
       if (!reason?.trim()) return;
@@ -63,6 +63,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       }
     });
     article.querySelector('.user-profile-trigger')?.addEventListener('click', (event) => openUserMenu(message, event.currentTarget));
+    article.querySelector('.universal-message-menu')?.addEventListener('click', (event) => openUniversalMessageMenu(message, event.currentTarget));
     prepend ? messagesEl.prepend(article) : messagesEl.appendChild(article);
   }
 
@@ -120,6 +121,43 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       sendButton.disabled = false;
       sendButton.textContent = 'Send';
     }
+  });
+
+  function openUniversalMessageMenu(message, trigger) {
+    document.querySelector('.chat-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.className = 'chat-context-menu';
+    menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>';
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
+    menu.style.top = `${rect.bottom + 6}px`;
+    document.body.appendChild(menu);
+    menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
+      const content = prompt('Edit message', message.content);
+      if (content?.trim()) {
+        const { error } = await supabase.from('messages').update({ content:content.trim(), edited_at:new Date().toISOString() }).eq('id', message.id).eq('sender_id', profile.id);
+        if (error) alert(error.message); else await initialLoad();
+      }
+      menu.remove();
+    });
+    menu.querySelector('[data-action="unsend"]').addEventListener('click', async () => {
+      if (!confirm('Unsend this message?')) return;
+      const { error } = await supabase.from('messages').update({ is_deleted:true, content:'', edited_at:new Date().toISOString() }).eq('id', message.id).eq('sender_id', profile.id);
+      if (error) alert(error.message); else await initialLoad();
+      menu.remove();
+    });
+  }
+
+  root.querySelector('.universal-chat-menu').addEventListener('click', (event) => {
+    document.querySelector('.chat-context-menu')?.remove();
+    const menu = document.createElement('div');
+    menu.className = 'chat-context-menu';
+    menu.innerHTML = '<button data-action="clear">Clear chat locally</button>';
+    const rect = event.currentTarget.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
+    menu.style.top = `${rect.bottom + 6}px`;
+    document.body.appendChild(menu);
+    menu.querySelector('[data-action="clear"]').addEventListener('click', () => { if (confirm('Clear Universal Chat view on this device?')) { messagesEl.innerHTML=''; ids.clear(); } menu.remove(); });
   });
 
   const chatArea = root.querySelector('.chat-area');

@@ -28,7 +28,7 @@ export async function joinRoom(roomCode) {
 export async function getMyRooms(profileId) {
   const { data, error } = await supabase
     .from('room_members')
-    .select('room_id, rooms(id, room_name, room_code, owner_id, created_at)')
+    .select('room_id, rooms(id, room_name, room_code, room_avatar_url, owner_id, created_at)')
     .eq('user_id', profileId)
     .order('joined_at', { ascending: false });
   if (error) throw error;
@@ -41,6 +41,37 @@ export async function getMyRooms(profileId) {
     return { ...room, member_count: count || 0 };
   }));
   return withCounts;
+}
+
+export async function updateRoomProfile(roomId, updates) {
+  const { data, error } = await supabase
+    .from('rooms')
+    .update(updates)
+    .eq('id', roomId)
+    .select('id, room_name, room_code, room_avatar_url, owner_id, created_at')
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function leaveRoom(roomId) {
+  const { error } = await supabase.rpc('leave_room', { p_room_id: roomId });
+  if (error) throw error;
+}
+
+export async function deleteRoom(roomId) {
+  const { error } = await supabase.rpc('delete_room', { p_room_id: roomId });
+  if (error) throw error;
+}
+
+export async function uploadRoomAvatar(roomId, file) {
+  if (!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type)) throw new Error('Choose a JPG, PNG, WebP, or GIF image.');
+  if (file.size > 5 * 1024 * 1024) throw new Error('Room images must be 5 MB or smaller.');
+  const extension = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+  const path = `${roomId}/room-avatar-${crypto.randomUUID()}.${extension}`;
+  const { error } = await supabase.storage.from('room-avatars').upload(path, file, { upsert: false, contentType: file.type });
+  if (error) throw error;
+  return supabase.storage.from('room-avatars').getPublicUrl(path).data.publicUrl;
 }
 
 export async function getRoomMembers(roomId) {

@@ -40,6 +40,32 @@ export async function getRoomMessages(roomId) {
   return messages.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
 }
 
+export async function updateRoomMessage(messageId, updates) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('messages', 'readwrite');
+    const store = tx.objectStore('messages');
+    store.get(messageId).onsuccess = (event) => {
+      const message = event.target.result;
+      if (message) store.put({ ...message, ...updates, edited_at: new Date().toISOString() });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+export async function deleteRoomMessage(messageId) {
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('messages', 'readwrite');
+    tx.objectStore('messages').delete(messageId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
 export async function deleteRoomMessages(roomId) {
   const db = await openDatabase();
   await new Promise((resolve, reject) => {

@@ -51,7 +51,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null }) {
 
     const windowElement = document.createElement('section');
     windowElement.className = 'private-chat-window';
-    windowElement.innerHTML = `<header><h1>${escapeHtml(recipient.username)}</h1><p>Device-only local history</p></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
+    windowElement.innerHTML = `<header><h1>${escapeHtml(recipient.username)}</h1><p>Device-only local history</p><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
     root.querySelector('.private-empty')?.remove();
     root.appendChild(windowElement);
 
@@ -66,6 +66,18 @@ export async function PrivateChatPage({ profile, initialRecipient = null }) {
     }
 
     await renderMessages();
+
+    windowElement.querySelector('.private-chat-menu').addEventListener('click', (event) => {
+      document.querySelector('.chat-context-menu')?.remove();
+      const menu = document.createElement('div');
+      menu.className = 'chat-context-menu';
+      menu.innerHTML = '<button data-action="delete">Delete chat locally</button>';
+      const rect = event.currentTarget.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, rect.right - 170)}px`;
+      menu.style.top = `${rect.bottom + 6}px`;
+      document.body.appendChild(menu);
+      menu.querySelector('[data-action="delete"]').addEventListener('click', async () => { if (confirm('Delete this private chat locally?')) { await deletePrivateConversation(conversation.conversation_id); windowElement.remove(); await refreshConversations(); } menu.remove(); });
+    });
 
     channelSetup = conversationChannel(profile, recipient, async (payload) => {
       await savePrivateMessage({

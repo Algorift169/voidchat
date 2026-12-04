@@ -12,11 +12,28 @@ security invoker
 set search_path = public
 as $$
 declare
-  is_owner boolean;
+  room_owner uuid;
+  next_owner uuid;
 begin
   if auth.uid() is null then raise exception 'authentication required'; end if;
-  select owner_id = auth.uid() into is_owner from public.rooms where id=p_room_id;
-  if is_owner then raise exception 'owner must delete the room'; end if;
+  select owner_id into room_owner from public.rooms where id=p_room_id;
+  if room_owner is null then raise exception 'room not found'; end if;
+
+  if room_owner = auth.uid() then
+    select user_id into next_owner
+    from public.room_members
+    where room_id=p_room_id and user_id<>auth.uid()
+    order by joined_at asc
+    limit 1;
+
+    if next_owner is not null then
+      update public.rooms set owner_id=next_owner where id=p_room_id;
+    else
+      delete from public.rooms where id=p_room_id;
+      return;
+    end if;
+  end if;
+
   delete from public.room_members where room_id=p_room_id and user_id=auth.uid();
 end;
 $$;

@@ -76,7 +76,7 @@ export async function RoomsPage({ profile }) {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
-    menu.innerHTML = `<button data-action="open">Open room</button>${room.owner_id === profile.id ? '<button data-action="delete">Delete room</button>' : '<button data-action="leave">Leave room</button>'}`;
+    menu.innerHTML = `<button data-action="open">Open room</button><button data-action="leave">Leave room</button>${room.owner_id === profile.id ? '<button data-action="delete">Delete room</button>' : ''}`;
     const rect = trigger.getBoundingClientRect();
     menu.style.left = `${Math.max(8, rect.right - 170)}px`;
     menu.style.top = `${rect.bottom + 6}px`;
@@ -183,7 +183,7 @@ async function RoomChatPage({ profile, room }) {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
-    menu.innerHTML = `<button data-action="profile">Room profile</button><button data-action="delete-chat">Delete local chat</button>${room.owner_id === profile.id ? '<button data-action="delete-room">Delete room</button>' : '<button data-action="leave">Leave room</button>'}`;
+    menu.innerHTML = `<button data-action="profile">Room profile</button><button data-action="delete-chat">Delete local chat</button><button data-action="leave">Leave room</button>${room.owner_id === profile.id ? '<button data-action="delete-room">Delete room</button>' : ''}`;
     const rect = event.currentTarget.getBoundingClientRect();
     menu.style.left = `${Math.max(8, rect.right - 170)}px`;
     menu.style.top = `${rect.bottom + 6}px`;

@@ -32,6 +32,26 @@ Deno.serve(async (request) => {
     if (existing) return json({ error: 'That username is already taken.' }, 409, request);
 
     const email = `${normalized}@users.voidchat.invalid`;
+    const { data: authPage } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    const orphan = authPage?.users?.find((user) => user.email === email);
+    if (orphan) {
+      const { error: repairError } = await admin.from('profiles').insert({
+        id: orphan.id,
+        username: normalized,
+        username_normalized: normalized,
+        account_status: 'active',
+        role: 'member'
+      });
+      if (repairError && repairError.code !== '23505') {
+        return json({ error: 'Unable to create account.' }, 400, request);
+      }
+      const repairedLogin = await admin.auth.signInWithPassword({ email, password });
+      if (repairedLogin.error || !repairedLogin.data.session) {
+        return json({ error: 'That username is already taken.' }, 409, request);
+      }
+      return json({ session: repairedLogin.data.session, username: normalized }, 200, request);
+    }
+
     const { data, error } = await admin.auth.admin.createUser({
       email,
       password,

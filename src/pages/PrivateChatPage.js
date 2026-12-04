@@ -133,8 +133,11 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
         status: 'delivered',
         read: active?.conversationId === privateConversationId(profile.id, payload.sender_id)
       });
-      await renderMessages();
-      if (active?.conversationId === privateConversationId(profile.id, payload.sender_id)) {
+      const incomingConversationId = privateConversationId(profile.id, payload.sender_id);
+      if (active?.conversationId === incomingConversationId && windowElement.isConnected) {
+        await renderMessages();
+      }
+      if (active?.conversationId === incomingConversationId) {
         await markPrivateConversationRead(active.conversationId);
       }
       await refreshConversations();

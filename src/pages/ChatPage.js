@@ -3,8 +3,10 @@ import { reportMessage } from '../services/reportService.js';
 import { createPresence } from '../services/presenceService.js';
 import { formatMessageTime, formatDay } from '../utils/formatDate.js';
 import { supabase } from '../lib/supabaseClient.js';
+import { ProfileSettingsModal } from './ProfileSettingsPage.js';
 
-export async function ChatPage({ profile, onLogout }) {
+export async function ChatPage({ profile: initialProfile, onLogout }) {
+  let profile = initialProfile;
   const room = await getGlobalRoom();
   if (!room) throw new Error('Global Chat room is not available.');
 
@@ -15,7 +17,7 @@ export async function ChatPage({ profile, onLogout }) {
       <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
       <nav><button class="room-link active"><span class="room-icon">#</span><span>${room.name}</span></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
-      <div class="current-user"><div class="avatar">${profile.username.slice(0, 1).toUpperCase()}</div><div><strong>${profile.username}</strong><span>Online</span></div><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
+      <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
     <section class="chat-area">
       <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><div class="header-count"><span></span><strong>0 online</strong></div></header>
@@ -39,11 +41,11 @@ export async function ChatPage({ profile, onLogout }) {
     const article = document.createElement('article');
     article.className = `message${message.sender_id === profile.id ? ' own' : ''}`;
     article.dataset.id = message.id;
-    const initial = message.username?.slice(0, 1).toUpperCase() || '?';
+    const initial = (message.display_name || message.username)?.slice(0, 1).toUpperCase() || '?';
     article.innerHTML = `
-      <div class="message-avatar">${initial}</div>
+      <div class="message-avatar">${message.avatar_url ? `<img src="${escapeHtml(message.avatar_url)}" alt="" />` : initial}</div>
       <div class="message-body">
-        <div class="message-meta"><strong>${escapeHtml(message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
+        <div class="message-meta"><strong>${escapeHtml(message.display_name || message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
         <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
       </div>
       ${message.is_deleted ? '' : `<button class="report-button" title="Report message" aria-label="Report message">Report</button>`}`;
@@ -117,6 +119,22 @@ export async function ChatPage({ profile, onLogout }) {
   });
 
   root.querySelector('.logout-button').addEventListener('click', onLogout);
+  const openProfile = () => {
+    const modal = ProfileSettingsModal({
+      profile,
+      onClose: () => modal.remove(),
+      onSaved: (saved) => {
+        profile = saved;
+        const details = root.querySelector('.open-profile-details');
+        const avatar = root.querySelector('.open-profile');
+        details.innerHTML = `<strong>${escapeHtml(saved.display_name || saved.username)}</strong><span>@${escapeHtml(saved.username)}</span>`;
+        avatar.innerHTML = avatarMarkup(saved);
+      }
+    });
+    document.body.appendChild(modal);
+  };
+  root.querySelector('.open-profile').addEventListener('click', openProfile);
+  root.querySelector('.open-profile-details').addEventListener('click', openProfile);
   await initialLoad();
 
   const realtime = subscribeToMessages(room.id, async (payload) => {
@@ -142,6 +160,11 @@ export async function ChatPage({ profile, onLogout }) {
   };
 
   return root;
+}
+
+function avatarMarkup(profile) {
+  if (profile.avatar_url) return `<img src="${escapeHtml(profile.avatar_url)}" alt="" />`;
+  return escapeHtml((profile.display_name || profile.username).slice(0, 1).toUpperCase());
 }
 
 function escapeHtml(value) {

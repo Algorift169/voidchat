@@ -46,7 +46,7 @@ export async function getProfile(session) {
   if (!session?.user) return null;
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, account_status')
+    .select('id, username, display_name, bio, avatar_url, social_link_1, social_link_2, account_status')
     .eq('id', session.user.id)
     .maybeSingle();
   if (error) throw error;

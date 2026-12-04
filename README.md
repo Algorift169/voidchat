@@ -77,6 +77,12 @@ See [database/README.md](database/README.md) for execution order, RLS, views, in
 - No password recovery flow exists because no real email address is collected.
 - The moderator panel is intentionally not exposed; moderation remains database-policy controlled. A trusted moderator role can be granted directly in SQL for an existing account.
 
+## Communication sections
+
+- **Universal Chat:** public persistent messages, profile popup, realtime, presence, and server-side three-day retention.
+- **Private Chat:** local IndexedDB history and temporary Supabase Realtime Broadcast delivery. No private message bodies are stored in PostgreSQL. Offline delivery, cross-device sync, and end-to-end encryption are not guaranteed.
+- **Rooms:** persistent room messages, unique cryptographic Room IDs, membership RLS, realtime delivery, create/join modals, and room information/copy controls.
+
 ## Manual test checklist
 
 1. Sign up two accounts and attempt a duplicate username.

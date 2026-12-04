@@ -1,0 +1,5 @@
+-- PRIVATE CHAT ARCHITECTURE: no private_messages table is created.
+-- Private message bodies are stored only in IndexedDB on each user's device.
+-- Temporary delivery uses authenticated Supabase Realtime Broadcast channels.
+-- The sender and recipient should acknowledge message receipt for delivered status.
+-- Clearing browser storage permanently removes local private history; PostgreSQL never has a copy.

@@ -4,6 +4,9 @@ import { createPresence } from '../services/presenceService.js';
 import { formatMessageTime, formatDay } from '../utils/formatDate.js';
 import { supabase } from '../lib/supabaseClient.js';
 import { ProfileSettingsModal } from './ProfileSettingsPage.js';
+import { PrivateChatPage } from './PrivateChatPage.js';
+import { RoomsPage } from './RoomsPage.js';
+import { getProfileById } from '../services/profileService.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -15,7 +18,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   root.innerHTML = `
     <aside class="sidebar">
       <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
-      <nav><button class="room-link active"><span class="room-icon">#</span><span>${room.name}</span></button></nav>
+      <nav class="communication-nav"><button class="section-nav active" data-section="universal"><span class="room-icon">#</span><span>Universal Chat</span></button><button class="section-nav" data-section="private"><span class="room-icon">@</span><span>Private Chat</span></button><button class="section-nav" data-section="rooms"><span class="room-icon">◫</span><span>Rooms</span></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
@@ -43,7 +46,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     article.dataset.id = message.id;
     const initial = (message.display_name || message.username)?.slice(0, 1).toUpperCase() || '?';
     article.innerHTML = `
-      <div class="message-avatar">${message.avatar_url ? `<img src="${escapeHtml(message.avatar_url)}" alt="" />` : initial}</div>
+      <button class="message-avatar user-profile-trigger" type="button" data-user-id="${message.sender_id}" aria-label="Open profile menu">${message.avatar_url ? `<img src="${escapeHtml(message.avatar_url)}" alt="" />` : initial}</button>
       <div class="message-body">
         <div class="message-meta"><strong>${escapeHtml(message.display_name || message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
         <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
@@ -59,6 +62,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         window.alert(error.message || 'Unable to submit report.');
       }
     });
+    article.querySelector('.user-profile-trigger')?.addEventListener('click', (event) => openUserMenu(message, event.currentTarget));
     prepend ? messagesEl.prepend(article) : messagesEl.appendChild(article);
   }
 
@@ -118,6 +122,35 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     }
   });
 
+  const chatArea = root.querySelector('.chat-area');
+  let activeContent = chatArea;
+  let activeSectionCleanup = null;
+  root.addEventListener('voidchat-room-back', (event) => {
+    activeContent = event.detail.page;
+  });
+  root.querySelectorAll('.section-nav').forEach((button) => button.addEventListener('click', async () => {
+    root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item === button));
+    if (activeSectionCleanup) await activeSectionCleanup();
+    activeSectionCleanup = null;
+
+    if (button.dataset.section === 'universal') {
+      if (activeContent !== chatArea) activeContent.replaceWith(chatArea);
+      activeContent = chatArea;
+      return;
+    }
+    if (button.dataset.section === 'rooms') {
+      const rooms = await RoomsPage({ profile });
+      activeContent.replaceWith(rooms);
+      activeContent = rooms;
+      activeSectionCleanup = rooms.cleanup || null;
+      return;
+    }
+    const privatePage = await PrivateChatPage({ profile });
+    activeContent.replaceWith(privatePage);
+    activeContent = privatePage;
+    activeSectionCleanup = privatePage.cleanup || null;
+  }));
+
   root.querySelector('.logout-button').addEventListener('click', onLogout);
   const openProfile = () => {
     const modal = ProfileSettingsModal({
@@ -134,6 +167,41 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     document.body.appendChild(modal);
   };
   root.querySelector('.open-profile').addEventListener('click', openProfile);
+
+  async function openUserMenu(message, trigger) {
+    if (document.querySelector('.user-profile-menu')) document.querySelector('.user-profile-menu').remove();
+    const user = await getProfileById(message.sender_id);
+    if (!user) return;
+    const menu = document.createElement('div');
+    menu.className = 'user-profile-menu';
+    menu.innerHTML = `
+      <section class="user-profile-card">
+        <div class="profile-card-avatar">${user.avatar_url ? `<img src="${escapeHtml(user.avatar_url)}" alt="" />` : escapeHtml((user.display_name || user.username).slice(0,1).toUpperCase())}</div>
+        <div><strong>${escapeHtml(user.display_name || user.username)}</strong><span>@${escapeHtml(user.username)}</span></div>
+        ${user.bio ? `<p>${escapeHtml(user.bio)}</p>` : ''}
+        <small>Joined ${new Date(user.created_at || Date.now()).toLocaleDateString()}</small>
+      </section>
+      <button data-action="view">View Profile</button>
+      <button data-action="direct" ${user.id === profile.id ? 'disabled' : ''}>Direct Message</button>`;
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = `${Math.min(rect.left, window.innerWidth - 260)}px`;
+    menu.style.top = `${rect.bottom + 6}px`;
+    document.body.appendChild(menu);
+
+    menu.querySelector('[data-action="view"]').addEventListener('click', () => {
+      menu.querySelector('.user-profile-card').classList.toggle('expanded');
+    });
+    menu.querySelector('[data-action="direct"]').addEventListener('click', async () => {
+      menu.remove();
+      root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item.dataset.section === 'private'));
+      if (activeSectionCleanup) await activeSectionCleanup();
+      const privatePage = await PrivateChatPage({ profile, initialRecipient: user });
+      activeContent.replaceWith(privatePage);
+      activeContent = privatePage;
+      activeSectionCleanup = privatePage.cleanup || null;
+    });
+  }
+
   root.querySelector('.open-profile-details').addEventListener('click', openProfile);
   await initialLoad();
 

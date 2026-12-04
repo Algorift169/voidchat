@@ -1,0 +1,127 @@
+import { getPrivateConversations, getPrivateMessages, deletePrivateConversation, markPrivateConversationRead, updatePrivateMessageStatus, privateConversationId } from '../services/privateChatService.js';
+import { conversationChannel, sendPrivateBroadcast } from '../services/privateRealtimeService.js';
+import { supabase } from '../lib/supabaseClient.js';
+import { formatMessageTime } from '../utils/formatDate.js';
+
+export async function PrivateChatPage({ profile, initialRecipient = null }) {
+  const root = document.createElement('section');
+  root.className = 'private-chat-page';
+  root.innerHTML = `<aside class="private-conversation-list"><header><h1>Private Chat</h1></header><div class="private-conversations"></div></aside><div class="private-empty"><h2>Select a conversation</h2><p>Open someone from Universal Chat to start a direct message.</p></div>`;
+
+  let active = null;
+  let channelSetup = null;
+  const list = root.querySelector('.private-conversations');
+
+  async function refreshConversations() {
+    const conversations = await getPrivateConversations();
+    if (!conversations.length) {
+      list.innerHTML = '<div class="private-empty-list">No conversations yet</div>';
+      return;
+    }
+    list.innerHTML = conversations.map((conversation) => `
+      <div class="private-conversation" data-id="${escapeHtml(conversation.conversation_id)}">
+        <button class="private-open"><span class="private-avatar">${escapeHtml((conversation.recipient_username || '?').slice(0, 1).toUpperCase())}</span><span><strong>${escapeHtml(conversation.recipient_username || 'Unknown')}</strong><small>${escapeHtml(conversation.last_message || '')}</small></span>${conversation.unread ? `<b>${conversation.unread}</b>` : ''}</button>
+        <button class="private-delete" title="Delete conversation" aria-label="Delete conversation">×</button>
+      </div>`).join('');
+
+    list.querySelectorAll('.private-delete').forEach((button) => button.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      const item = button.closest('.private-conversation');
+      if (!window.confirm('Delete this conversation and all locally stored messages?')) return;
+      await deletePrivateConversation(item.dataset.id);
+      if (active?.conversationId === item.dataset.id) {
+        if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+        root.querySelector('.private-chat-window')?.remove();
+        active = null;
+      }
+      await refreshConversations();
+    }));
+
+    list.querySelectorAll('.private-open').forEach((button) => button.addEventListener('click', () => openConversation(conversations.find((conversation) => conversation.conversation_id === button.closest('.private-conversation').dataset.id))));
+  }
+
+  async function openConversation(conversation) {
+    if (active?.conversationId === conversation.conversation_id) return;
+    if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+    root.querySelector('.private-chat-window')?.remove();
+    await markPrivateConversationRead(conversation.conversation_id);
+
+    const recipient = { id: conversation.recipient_id, username: conversation.recipient_username, avatar_url: conversation.recipient_avatar_url };
+    active = { conversationId: conversation.conversation_id, recipient };
+
+    const windowElement = document.createElement('section');
+    windowElement.className = 'private-chat-window';
+    windowElement.innerHTML = `<header><h1>${escapeHtml(recipient.username)}</h1><p>Device-only local history</p></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
+    root.querySelector('.private-empty')?.remove();
+    root.appendChild(windowElement);
+
+    const messagesEl = windowElement.querySelector('.private-messages');
+    const scroll = windowElement.querySelector('.private-message-scroll');
+    const form = windowElement.querySelector('.private-composer');
+
+    async function renderMessages() {
+      const messages = await getPrivateMessages(conversation.conversationId || conversation.conversation_id);
+      messagesEl.innerHTML = messages.map((message) => `<article class="private-message ${message.direction}"><p>${escapeHtml(message.content)}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time></article>`).join('');
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+
+    await renderMessages();
+
+    channelSetup = conversationChannel(profile, recipient, async (payload) => {
+      await savePrivateMessage({
+        message_id: payload.message_id,
+        conversation_id: active.conversationId,
+        sender_id: payload.sender_id,
+        recipient_id: payload.recipient_id,
+        recipient_username: profile.username,
+        recipient_avatar_url: profile.avatar_url || null,
+        content: payload.content,
+        created_at: payload.created_at,
+        direction: 'incoming',
+        status: 'delivered',
+        read: true
+      });
+      await renderMessages();
+      await markPrivateConversationRead(active.conversationId);
+      await refreshConversations();
+      channelSetup.channel.send({ type:'broadcast', event:'delivered', payload:{ message_id:payload.message_id, sender_id:payload.sender_id, recipient_id:payload.recipient_id } });
+    }, async (payload) => {
+      await updatePrivateMessageStatus(payload.message_id, 'delivered');
+      await renderMessages();
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const content = form.content.value.trim();
+      if (!content) return;
+      try {
+        await sendPrivateBroadcast(channelSetup.channel, profile, recipient, content);
+        form.reset();
+        await renderMessages();
+        await refreshConversations();
+      } catch (error) {
+        window.alert(error.message || 'Unable to send private message.');
+      }
+    });
+  }
+
+  root.cleanup = async () => { if (channelSetup) await supabase.removeChannel(channelSetup.channel); };
+  await refreshConversations();
+  if (initialRecipient) {
+    await openConversation({
+      conversation_id: privateConversationId(profile.id, initialRecipient.id),
+      recipient_id: initialRecipient.id,
+      recipient_username: initialRecipient.display_name || initialRecipient.username,
+      recipient_avatar_url: initialRecipient.avatar_url || null,
+      last_message: '',
+      unread: 0
+    });
+  }
+  return root;
+}
+
+function escapeHtml(value) {
+  const element = document.createElement('div');
+  element.textContent = String(value);
+  return element.innerHTML;
+}

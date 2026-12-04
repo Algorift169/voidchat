@@ -14,6 +14,22 @@ Run each file in the Supabase SQL Editor in this order:
 9. `09_security_hardening.sql`
 10. `10_profile_settings.sql`
 11. `11_profile_storage_policies.sql`
+12. `migrations/09_rooms_schema.sql`
+13. `migrations/10_room_constraints.sql`
+14. `migrations/11_room_rls.sql`
+15. `migrations/12_room_realtime.sql`
+16. `migrations/13_universal_chat_cleanup.sql`
+17. `migrations/14_room_functions.sql`
+
+## Communication sections
+
+- Universal Chat uses `chat_rooms` and `messages`. Cleanup is server-side and affects only the `Global Chat` room.
+- Private Chat has no PostgreSQL message table. History is IndexedDB on the current device. Delivery uses authenticated Supabase Realtime Broadcast and does not guarantee offline delivery.
+- Rooms use `rooms`, `room_members`, and `room_messages`. RLS requires authenticated membership for reads and writes.
+
+## Universal Chat scheduled cleanup
+
+Deploy `supabase/functions/universal-chat-cleanup/index.ts`, then create a Supabase scheduled function or Dashboard Cron job that invokes it every three days. The function deletes Universal Chat rows earlier than UTC start-of-day minus two days. It does not delete room or private messages.
 
 The SQL files are deliberately separate from JavaScript. Run them once against the target Supabase project. The realtime file checks whether the table is already published before adding it.
 

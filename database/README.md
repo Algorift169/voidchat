@@ -22,12 +22,13 @@ Run each file in the Supabase SQL Editor in this order:
 17. `migrations/14_room_functions.sql`
 18. `migrations/15_room_local_chat.sql`
 19. `migrations/16_fix_room_rls_recursion.sql`
+20. `migrations/19_room_permission_fix.sql`
 
 ## Communication sections
 
 - Universal Chat uses `chat_rooms` and `messages`. Cleanup is server-side and affects only the `Global Chat` room.
 - Private Chat has no PostgreSQL message table. History is IndexedDB on the current device. Delivery uses authenticated Supabase Realtime Broadcast and does not guarantee offline delivery.
-- Rooms use `rooms`, `room_members`, and `room_messages`. RLS requires authenticated membership for reads and writes.
+- Rooms use `rooms` and `room_members`. Room IDs are stored in `rooms.room_code`; joining uses a security-definer RPC that validates the Room ID before adding membership. Room message bodies are not stored in PostgreSQL.
 
 ## Universal Chat scheduled cleanup
 

@@ -35,6 +35,19 @@ export function LandingPage({ onLogin, onRegister }) {
   form.password.value = '';
   form.confirmPassword.value = '';
 
+  form.username.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      form.password.focus();
+    }
+  });
+
+  [form.username, form.password, form.confirmPassword].forEach((input) => {
+    input.addEventListener('input', () => {
+      message.textContent = '';
+    });
+  });
+
   tabs.forEach((tab) => tab.addEventListener('click', () => {
     mode = tab.dataset.tab;
     tabs.forEach((item) => item.classList.toggle('active', item === tab));
@@ -57,8 +70,11 @@ export function LandingPage({ onLogin, onRegister }) {
     const password = form.password.value;
     const usernameError = validateUsername(username);
     if (usernameError) return message.textContent = usernameError;
-    const passwordError = validatePassword(password);
-    if (passwordError) return message.textContent = passwordError;
+    if (!password) return message.textContent = 'Password is required.';
+    if (mode === 'register') {
+      const passwordError = validatePassword(password);
+      if (passwordError) return message.textContent = passwordError;
+    }
     if (mode === 'register' && password !== form.confirmPassword.value) {
       return message.textContent = 'Passwords do not match.';
     }
@@ -68,7 +84,8 @@ export function LandingPage({ onLogin, onRegister }) {
     try {
       mode === 'login' ? await onLogin(username, password) : await onRegister(username, password);
     } catch (error) {
-      message.textContent = error.message || 'Something went wrong.';
+      const text = error instanceof Error ? error.message : 'Something went wrong.';
+      message.textContent = text || 'Something went wrong.';
     } finally {
       submit.disabled = false;
       submit.textContent = mode === 'login' ? 'Sign in' : 'Create account';

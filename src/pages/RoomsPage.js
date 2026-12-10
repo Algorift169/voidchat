@@ -5,7 +5,8 @@ import { formatMessageTime } from '../utils/formatDate.js';
 import { supabase } from '../lib/supabaseClient.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
 
-export async function RoomsPage({ profile }) {
+export async function RoomsPage({ profile, unreadCounts = {} }) {
+  let latestUnreadCounts = { ...unreadCounts };
   const root = document.createElement('section');
   root.className = 'rooms-page';
   root.innerHTML = `
@@ -21,11 +22,14 @@ export async function RoomsPage({ profile }) {
         grid.innerHTML = '<div class="empty-state"><h2>No rooms yet</h2><p>Create a room or join one with a Room ID.</p></div>';
         return;
       }
-      grid.innerHTML = rooms.map((room) => `
+      grid.innerHTML = rooms.map((room) => {
+        const unread = latestUnreadCounts[room.id] || 0;
+        return `
         <article class="room-card" data-room-id="${room.id}">
-          <button class="room-card-open"><div class="room-card-icon">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div><div><h2>${escapeHtml(room.room_name)}</h2><p>${room.member_count} member${room.member_count === 1 ? '' : 's'}</p></div></button>
+          <button class="room-card-open"><div class="room-card-icon">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div><div><h2>${escapeHtml(room.room_name)}</h2><p>${room.member_count} member${room.member_count === 1 ? '' : 's'}</p></div><b class="room-unread-badge" ${unread > 0 ? '' : 'hidden'}>${unread > 99 ? '99+' : unread}</b></button>
           <button class="room-card-menu" aria-label="Room menu" title="Room menu">⋯</button>
-        </article>`).join('');
+        </article>`;
+      }).join('');
       grid.querySelectorAll('.room-card-open').forEach((button) => button.addEventListener('click', () => openRoom(rooms.find((room) => room.id === button.closest('.room-card').dataset.roomId))));
       grid.querySelectorAll('.room-card-menu').forEach((button) => button.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -59,6 +63,7 @@ export async function RoomsPage({ profile }) {
   root.querySelector('[data-action="create"]').addEventListener('click', () => {
     showModal('Create room', '<label>Room name<input name="room_name" maxlength="60" autofocus /></label>', 'Create', async (form) => {
       const room = await createRoom(form.room_name.value);
+      window.dispatchEvent(new CustomEvent('voidchat-rooms-changed'));
       await refresh();
       openRoom(room);
     });
@@ -68,6 +73,7 @@ export async function RoomsPage({ profile }) {
     showModal('Join room', '<label>Room ID<input name="room_code" maxlength="64" autocomplete="off" /></label>', 'Join', async (form) => {
       const room = await joinRoom(form.room_code.value);
       await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:profile.id, type:'notice', content:`@${profile.username} joined the room`, created_at:new Date().toISOString() });
+      window.dispatchEvent(new CustomEvent('voidchat-rooms-changed'));
       await refresh();
       openRoom(room);
     });
@@ -82,19 +88,34 @@ export async function RoomsPage({ profile }) {
     menu.querySelector('[data-action="open"]').addEventListener('click', () => { menu.remove(); openRoom(room); });
     menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => {
       if (!confirm('Leave this room?')) return;
-      try { await leaveRoom(room.id); await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:profile.id, type:'notice', content:`@${profile.username} left the room`, created_at:new Date().toISOString() }); menu.remove(); await deleteRoomMessages(room.id); await refresh(); } catch (error) { alert(error.message || 'Unable to leave room.'); }
+      try { await leaveRoom(room.id); await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:profile.id, type:'notice', content:`@${profile.username} left the room`, created_at:new Date().toISOString() }); menu.remove(); await deleteRoomMessages(room.id); window.dispatchEvent(new CustomEvent('voidchat-rooms-changed')); await refresh(); } catch (error) { alert(error.message || 'Unable to leave room.'); }
     });
     menu.querySelector('[data-action="delete"]')?.addEventListener('click', async () => {
       if (!confirm('Delete this room and remove membership for all users?')) return;
-      try { await deleteRoom(room.id); menu.remove(); await deleteRoomMessages(room.id); await refresh(); } catch (error) { alert(error.message || 'Unable to delete room.'); }
+      try { await deleteRoom(room.id); menu.remove(); await deleteRoomMessages(room.id); window.dispatchEvent(new CustomEvent('voidchat-rooms-changed')); await refresh(); } catch (error) { alert(error.message || 'Unable to delete room.'); }
     });
   }
 
   async function openRoom(room) {
     const roomChat = await RoomChatPage({ profile, room });
-    root.dispatchEvent(new CustomEvent('voidchat-room-open', { bubbles: true, detail: { page: roomChat, cleanup: roomChat.cleanup } }));
+    root.dispatchEvent(new CustomEvent('voidchat-room-open', { bubbles: true, detail: { page: roomChat, cleanup: roomChat.cleanup, roomId: room.id } }));
     root.replaceWith(roomChat);
   }
+
+  const handleRoomUnread = (event) => {
+    latestUnreadCounts = event.detail.counts || {};
+    grid.querySelectorAll('.room-card').forEach((card) => {
+      const badge = card.querySelector('.room-unread-badge');
+      if (!badge) return;
+      const count = latestUnreadCounts[card.dataset.roomId] || 0;
+      badge.hidden = count <= 0;
+      badge.textContent = count > 99 ? '99+' : String(count);
+    });
+  };
+  window.addEventListener('voidchat-room-unread', handleRoomUnread);
+  root.cleanup = async () => {
+    window.removeEventListener('voidchat-room-unread', handleRoomUnread);
+  };
 
   await refresh();
   return root;
@@ -163,10 +184,14 @@ async function RoomChatPage({ profile, room }) {
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  const realtime = roomBroadcastChannel(profile, room.id, async (payload) => {
-    await saveRoomMessage({ ...payload, direction: 'incoming' });
-    renderMessage(payload);
-  });
+  const realtime = roomBroadcastChannel(profile, room.id, async () => {});
+  const handleRoomMessage = (event) => {
+    if (event.detail.roomId === room.id) {
+      renderMessage(event.detail.message);
+      scroll.scrollTop = scroll.scrollHeight;
+    }
+  };
+  window.addEventListener('voidchat-room-message', handleRoomMessage);
 
   form.content.addEventListener('input', () => {
     form.content.style.height = 'auto';
@@ -189,6 +214,7 @@ async function RoomChatPage({ profile, room }) {
   });
 
   async function returnToRooms() {
+    window.removeEventListener('voidchat-room-message', handleRoomMessage);
     await supabase.removeChannel(realtime);
     const roomsPage = await RoomsPage({ profile });
     root.dispatchEvent(new CustomEvent('voidchat-room-back', { bubbles: true, detail: { page: roomsPage, cleanup: roomsPage.cleanup || null } }));
@@ -203,8 +229,8 @@ async function RoomChatPage({ profile, room }) {
     positionFloatingMenu(menu, event.currentTarget);
     menu.querySelector('[data-action="profile"]').addEventListener('click', () => { menu.remove(); root.querySelector('.room-info-button').click(); });
     menu.querySelector('[data-action="delete-chat"]').addEventListener('click', async () => { if (confirm('Delete this room chat from this device?')) { await deleteRoomMessages(room.id); await refreshLocalMessages(); menu.remove(); } });
-    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => { if (confirm('Delete this room for all users?')) { await deleteRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); await returnToRooms(); } });
-    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => { if (confirm('Leave this room?')) { await leaveRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); await returnToRooms(); } });
+    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => { if (confirm('Delete this room for all users?')) { await deleteRoom(room.id); await deleteRoomMessages(room.id); window.dispatchEvent(new CustomEvent('voidchat-rooms-changed')); menu.remove(); await returnToRooms(); } });
+    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => { if (confirm('Leave this room?')) { await leaveRoom(room.id); await deleteRoomMessages(room.id); window.dispatchEvent(new CustomEvent('voidchat-rooms-changed')); menu.remove(); await returnToRooms(); } });
   });
 
   root.querySelector('.room-back').addEventListener('click', returnToRooms);
@@ -223,7 +249,10 @@ async function RoomChatPage({ profile, room }) {
     document.body.appendChild(backdrop);
   });
 
-  root.cleanup = async () => supabase.removeChannel(realtime);
+  root.cleanup = async () => {
+    window.removeEventListener('voidchat-room-message', handleRoomMessage);
+    await supabase.removeChannel(realtime);
+  };
   return root;
 }
 

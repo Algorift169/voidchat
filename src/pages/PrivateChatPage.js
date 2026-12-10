@@ -201,7 +201,15 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     });
   }
 
-  root.cleanup = async () => { if (channelSetup) await supabase.removeChannel(channelSetup.channel); };
+  const handleIncomingPrivateMessage = async () => {
+    await refreshConversations();
+  };
+  window.addEventListener('voidchat-private-message', handleIncomingPrivateMessage);
+
+  root.cleanup = async () => {
+    window.removeEventListener('voidchat-private-message', handleIncomingPrivateMessage);
+    if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+  };
   await refreshConversations();
   if (initialRecipient) {
     await openConversation({

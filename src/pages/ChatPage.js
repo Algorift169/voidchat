@@ -9,7 +9,11 @@ import { RoomsPage } from './RoomsPage.js';
 import { getProfileById } from '../services/profileService.js';
 import { privateInboxChannel } from '../services/privateRealtimeService.js';
 import { getPrivateConversations, savePrivateMessage, privateConversationId } from '../services/privateChatService.js';
+import { getMyRooms } from '../services/roomService.js';
+import { roomBroadcastChannel } from '../services/roomRealtimeService.js';
+import { saveRoomMessage } from '../services/roomChatStorageService.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
+import { showChatToast } from '../utils/toast.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -21,7 +25,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   root.innerHTML = `
     <aside class="sidebar">
       <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
-      <nav class="communication-nav"><button class="section-nav active" data-section="universal"><span class="room-icon">#</span><span>Universal Chat</span></button><button class="section-nav" data-section="private"><span class="room-icon">@</span><span>Private Chat</span><b class="private-unread-dot" hidden></b></button><button class="section-nav" data-section="rooms"><span class="room-icon">◫</span><span>Rooms</span></button></nav>
+      <nav class="communication-nav"><button class="section-nav active" data-section="universal"><span class="room-icon">#</span><span>Universal Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="private"><span class="room-icon">@</span><span>Private Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="rooms"><span class="room-icon">◫</span><span>Rooms</span><b class="nav-unread-badge" hidden>0</b></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
@@ -157,6 +161,28 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     menu.querySelector('[data-action="clear"]').addEventListener('click', () => { if (confirm('Clear Universal Chat view on this device?')) { messagesEl.innerHTML=''; ids.clear(); } menu.remove(); });
   });
 
+  let universalUnread = 0;
+  let privateUnread = 0;
+  const roomUnreadCounts = new Map();
+  let activeSection = 'universal';
+  let activeRoomId = null;
+
+  function setNavBadge(section, count) {
+    const badge = root.querySelector(`.section-nav[data-section="${section}"] .nav-unread-badge`);
+    if (!badge) return;
+    badge.hidden = count <= 0;
+    badge.textContent = count > 99 ? '99+' : String(count);
+  }
+
+  function updateDocumentTitle() {
+    const roomsTotal = [...roomUnreadCounts.values()].reduce((sum, n) => sum + n, 0);
+    setNavBadge('universal', universalUnread);
+    setNavBadge('private', privateUnread);
+    setNavBadge('rooms', roomsTotal);
+    const total = universalUnread + privateUnread + roomsTotal;
+    document.title = total > 0 ? `(${total}) VoidChat — Talk Without Identity` : 'VoidChat — Talk Without Identity';
+  }
+
   async function initializePrivateUnreadBadge() {
     try {
       const conversations = await getPrivateConversations();
@@ -165,9 +191,8 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   }
 
   function updatePrivateUnreadBadge(count) {
-    const badge = document.querySelector('.private-unread-dot');
-    if (!badge) return;
-    badge.hidden = count <= 0;
+    privateUnread = count;
+    updateDocumentTitle();
   }
   const handlePrivateUnread = (event) => {
     updatePrivateUnreadBadge(event.detail.count);
@@ -182,6 +207,12 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   const syncSectionContent = (event) => {
     activeContent = event.detail.page;
     activeSectionCleanup = event.detail.cleanup || null;
+    activeRoomId = event.detail.roomId || null;
+    if (activeRoomId) {
+      roomUnreadCounts.set(activeRoomId, 0);
+      updateDocumentTitle();
+      window.dispatchEvent(new CustomEvent('voidchat-room-unread', { detail: { counts: Object.fromEntries(roomUnreadCounts) } }));
+    }
   };
   root.addEventListener('voidchat-room-back', syncSectionContent);
   root.addEventListener('voidchat-room-open', syncSectionContent);
@@ -205,14 +236,18 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item === button));
     if (activeSectionCleanup) await activeSectionCleanup();
     activeSectionCleanup = null;
+    activeSection = button.dataset.section;
+    activeRoomId = null;
 
     if (button.dataset.section === 'universal') {
+      universalUnread = 0;
+      updateDocumentTitle();
       if (activeContent !== chatArea) activeContent.replaceWith(chatArea);
       activeContent = chatArea;
       return;
     }
     if (button.dataset.section === 'rooms') {
-      const rooms = await RoomsPage({ profile });
+      const rooms = await RoomsPage({ profile, unreadCounts: Object.fromEntries(roomUnreadCounts) });
       activeContent.replaceWith(rooms);
       activeContent = rooms;
       activeSectionCleanup = rooms.cleanup || null;
@@ -291,6 +326,15 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     if (data) {
       renderMessage(data);
       scroll.scrollTop = scroll.scrollHeight;
+      if (data.sender_id !== profile.id && (activeSection !== 'universal' || document.hidden)) {
+        universalUnread += 1;
+        updateDocumentTitle();
+        showChatToast({
+          title: `# ${room.name} · ${data.display_name || data.username || 'User'}`,
+          body: data.content,
+          badge: '#'
+        });
+      }
     }
   });
 
@@ -310,7 +354,51 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     });
     const conversations = await getPrivateConversations();
     updatePrivateUnreadBadge(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
+    window.dispatchEvent(new CustomEvent('voidchat-private-message', { detail: payload }));
+    if (activeSection !== 'private' || document.hidden) {
+      showChatToast({
+        title: `@${payload.sender_username || 'Direct Message'}`,
+        body: payload.content,
+        badge: '@'
+      });
+    }
   });
+
+  const roomChannels = new Map();
+  async function syncRoomSubscriptions() {
+    try {
+      const rooms = await getMyRooms(profile.id);
+      const currentIds = new Set(rooms.map((r) => r.id));
+      for (const [id, ch] of roomChannels.entries()) {
+        if (!currentIds.has(id)) {
+          await supabase.removeChannel(ch);
+          roomChannels.delete(id);
+          roomUnreadCounts.delete(id);
+        }
+      }
+      for (const joinedRoom of rooms) {
+        if (roomChannels.has(joinedRoom.id)) continue;
+        const ch = roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
+          await saveRoomMessage({ ...payload, direction: 'incoming' });
+          window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: joinedRoom.id, message: payload } }));
+          if (activeRoomId !== joinedRoom.id || document.hidden) {
+            roomUnreadCounts.set(joinedRoom.id, (roomUnreadCounts.get(joinedRoom.id) || 0) + 1);
+            updateDocumentTitle();
+            window.dispatchEvent(new CustomEvent('voidchat-room-unread', { detail: { counts: Object.fromEntries(roomUnreadCounts) } }));
+            showChatToast({
+              title: `${joinedRoom.room_name} · ${payload.sender_username || 'Member'}`,
+              body: payload.content,
+              badge: '◫'
+            });
+          }
+        });
+        roomChannels.set(joinedRoom.id, ch);
+      }
+      updateDocumentTitle();
+    } catch (_error) {}
+  }
+  syncRoomSubscriptions();
+  window.addEventListener('voidchat-rooms-changed', syncRoomSubscriptions);
 
   const presence = createPresence(room.id, profile, (users) => {
     const unique = [...new Map(users.map((user) => [user.id, user])).values()];
@@ -332,6 +420,11 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   root.cleanup = async () => {
     document.removeEventListener('click', handleDocumentClick);
     window.removeEventListener('voidchat-private-unread', handlePrivateUnread);
+    window.removeEventListener('voidchat-rooms-changed', syncRoomSubscriptions);
+    for (const ch of roomChannels.values()) {
+      await supabase.removeChannel(ch);
+    }
+    roomChannels.clear();
     if (activeSectionCleanup) await activeSectionCleanup();
     await supabase.removeChannel(privateInbox);
     await supabase.removeChannel(realtime);

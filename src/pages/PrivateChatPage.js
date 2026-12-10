@@ -1,5 +1,5 @@
-import { getPrivateConversations, getPrivateMessages, deletePrivateConversation, markPrivateConversationRead, updatePrivateMessageStatus, updatePrivateMessage, deletePrivateMessage, privateConversationId } from '../services/privateChatService.js';
-import { conversationChannel, sendPrivateBroadcast } from '../services/privateRealtimeService.js';
+import { getPrivateConversations, getPrivateMessages, deletePrivateConversation, markPrivateConversationRead, updatePrivateMessageStatus, updatePrivateMessage, deletePrivateMessage, privateConversationId, syncPrivateMessages } from '../services/privateChatService.js';
+import { conversationChannel, sendPrivateMessage } from '../services/privateRealtimeService.js';
 import { supabase } from '../lib/supabaseClient.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
@@ -60,7 +60,8 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     if (active?.conversationId === conversation.conversation_id) return;
     if (channelSetup) await supabase.removeChannel(channelSetup.channel);
     root.querySelector('.private-chat-window')?.remove();
-    await markPrivateConversationRead(conversation.conversation_id);
+    await syncPrivateMessages(profile);
+    await markPrivateConversationRead(conversation.conversation_id, conversation.recipient_id);
     await refreshConversations();
 
     const recipient = { id: conversation.recipient_id, username: conversation.recipient_username, avatar_url: conversation.recipient_avatar_url };
@@ -68,7 +69,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
 
     const windowElement = document.createElement('section');
     windowElement.className = 'private-chat-window';
-    windowElement.innerHTML = `<header><button class="private-back" type="button" aria-label="Back to conversations">←</button><div class="private-chat-title"><h1>${escapeHtml(recipient.username)}</h1><p>Device-only local history</p></div><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
+    windowElement.innerHTML = `<header><button class="private-back" type="button" aria-label="Back to conversations">←</button><div class="private-chat-title"><h1>${escapeHtml(recipient.username)}</h1><p>Synced across devices</p></div><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
     root.querySelector('.private-empty')?.remove();
     root.classList.add('has-active-chat');
     root.appendChild(windowElement);
@@ -167,7 +168,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
         await renderMessages();
       }
       if (active?.conversationId === incomingConversationId) {
-        await markPrivateConversationRead(active.conversationId);
+        await markPrivateConversationRead(active.conversationId, payload.sender_id);
       }
       await refreshConversations();
       channelSetup.channel.send({ type:'broadcast', event:'delivered', payload:{ message_id:payload.message_id, sender_id:payload.sender_id, recipient_id:payload.recipient_id } });
@@ -193,7 +194,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       const content = form.content.value.trim();
       if (!content) return;
       try {
-        await sendPrivateBroadcast(profile, recipient, content);
+        await sendPrivateMessage(profile, recipient, content);
         form.reset();
         form.content.style.height = 'auto';
         await renderMessages();
@@ -206,10 +207,14 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
 
   const handleIncomingPrivateMessage = async (event) => {
     const payload = event.detail;
-    if (payload && active?.conversationId === privateConversationId(profile.id, payload.sender_id)) {
-      await markPrivateConversationRead(active.conversationId);
+    const peerId = payload?.sender_id === profile.id ? payload.recipient_id : payload?.sender_id;
+    if (payload && active?.conversationId === privateConversationId(profile.id, peerId)) {
+      if (payload.sender_id !== profile.id) {
+        await markPrivateConversationRead(active.conversationId, peerId);
+      }
       if (renderActiveMessages) await renderActiveMessages();
     }
+    await syncPrivateMessages(profile);
     await refreshConversations();
   };
   window.addEventListener('voidchat-private-message', handleIncomingPrivateMessage);

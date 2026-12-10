@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient.js';
-import { privateConversationId, savePrivateMessage } from './privateChatService.js';
+import { cachePrivateDatabaseMessage, privateConversationId, savePrivateMessage } from './privateChatService.js';
 import { subscribeChannel } from './subscribeChannel.js';
 
 export async function conversationChannel(profile, recipient, onMessage, onDelivered = null) {
@@ -30,14 +30,29 @@ export async function privateInboxChannel(profile, onMessage) {
     if (payload.recipient_id !== profile.id) return;
     onMessage(payload);
   });
+  channel.on('postgres_changes', {
+    event: 'INSERT',
+    schema: 'public',
+    table: 'private_messages',
+    filter: `recipient_id=eq.${profile.id}`
+  }, (payload) => {
+    onMessage({ ...payload.new, _databaseEvent: payload.eventType });
+  });
+  channel.on('postgres_changes', {
+    event: 'UPDATE',
+    schema: 'public',
+    table: 'private_messages',
+    filter: `sender_id=eq.${profile.id}`
+  }, (payload) => {
+    onMessage({ ...payload.new, _databaseEvent: payload.eventType });
+  });
   return subscribeChannel(channel);
 }
 
-export async function sendPrivateBroadcast(profile, recipient, content) {
-  const conversationId = privateConversationId(profile.id, recipient.id);
+export async function sendPrivateMessage(profile, recipient, content) {
   const message = {
     message_id: crypto.randomUUID(),
-    conversation_id: conversationId,
+    conversation_id: privateConversationId(profile.id, recipient.id),
     sender_id: profile.id,
     recipient_id: recipient.id,
     sender_username: profile.display_name || profile.username,
@@ -52,19 +67,24 @@ export async function sendPrivateBroadcast(profile, recipient, content) {
   };
 
   await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
-  const inboxChannel = supabase.channel(`private-inbox:${recipient.id}`);
+  let data;
   try {
-    await subscribeChannel(inboxChannel);
-    const status = await inboxChannel.send({ type: 'broadcast', event: 'message', payload: message });
-    if (status !== 'ok') throw new Error('Private message could not be sent.');
-    message.status = 'sent';
-    await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
-    return message;
+    const result = await supabase
+      .from('private_messages')
+      .insert({
+        message_id: message.message_id,
+        sender_id: profile.id,
+        recipient_id: recipient.id,
+        content
+      })
+      .select('message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at')
+      .single();
+    if (result.error) throw result.error;
+    data = result.data;
   } catch (error) {
     message.status = 'failed';
     await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
     throw error;
-  } finally {
-    await supabase.removeChannel(inboxChannel);
   }
+  return cachePrivateDatabaseMessage({ ...data, sender: profile, recipient }, profile);
 }

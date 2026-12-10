@@ -24,18 +24,19 @@ Run each file in the Supabase SQL Editor in this order:
 19. `migrations/16_fix_room_rls_recursion.sql`
 20. `migrations/19_room_permission_fix.sql`
 21. `migrations/20_room_lifecycle_rpc_permissions.sql`
+22. `migrations/21_persistent_private_and_room_messages.sql`
 
 ## Communication sections
 
 - Universal Chat uses `chat_rooms` and `messages`. Cleanup is server-side and affects only the `Global Chat` room.
-- Private Chat has no PostgreSQL message table. History is IndexedDB on the current device. Delivery uses authenticated Supabase Realtime Broadcast and does not guarantee offline delivery.
-- Rooms use `rooms` and `room_members`. Room IDs are stored in `rooms.room_code`; joining uses a security-definer RPC that validates the Room ID before adding membership. Room message bodies are not stored in PostgreSQL.
+- Private Chat stores messages in `private_messages`; participants can read their messages, and only the sender can edit or unsend them. The `mark_private_conversation_read` RPC lets recipients mark incoming messages read. IndexedDB remains a local cache and preserves device-local deletions.
+- Rooms use `rooms` and `room_members`. Room IDs are stored in `rooms.room_code`; joining uses a security-definer RPC that validates the Room ID before adding membership. Room messages persist in `room_messages` and are readable only by room members.
 
 ## Universal Chat scheduled cleanup
 
 Deploy `supabase/functions/universal-chat-cleanup/index.ts`, then create a Supabase scheduled function or Dashboard Cron job that invokes it every three days. The function deletes Universal Chat rows earlier than UTC start-of-day minus two days. It does not delete room or private messages.
 
-The SQL files are deliberately separate from JavaScript. Run them once against the target Supabase project. The realtime file checks whether the table is already published before adding it.
+The SQL files are deliberately separate from JavaScript. Run them once against the target Supabase project. Migration 21 must be applied before deploying a client build that uses persistent private and room messages. Realtime publication setup checks whether each table is already published before adding it.
 
 ## File responsibilities
 - Schema: core tables and foreign keys.
@@ -45,6 +46,7 @@ The SQL files are deliberately separate from JavaScript. Run them once against t
 - Triggers: protects profile identity and privilege fields.
 - Views: chat history, user activity, and moderation statistics with `security_invoker`.
 - Realtime: safe publication setup.
+- Migration 21: persistent private and room messages, participant/member RLS, read receipts, and Realtime publication.
 - Seed: Global Chat room only.
 
 ## Authentication files

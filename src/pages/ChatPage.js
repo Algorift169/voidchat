@@ -8,7 +8,7 @@ import { PrivateChatPage } from './PrivateChatPage.js';
 import { RoomsPage } from './RoomsPage.js';
 import { getProfileById } from '../services/profileService.js';
 import { privateInboxChannel } from '../services/privateRealtimeService.js';
-import { getPrivateConversations, savePrivateMessage, privateConversationId } from '../services/privateChatService.js';
+import { getPrivateConversations, savePrivateMessage, privateConversationId, cachePrivateDatabaseMessage, syncPrivateMessages } from '../services/privateChatService.js';
 import { getMyRooms } from '../services/roomService.js';
 import { roomBroadcastChannel } from '../services/roomRealtimeService.js';
 import { saveRoomMessage } from '../services/roomChatStorageService.js';
@@ -354,30 +354,46 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     : null;
 
   const privateInbox = await privateInboxChannel(profile, async (payload) => {
-    await savePrivateMessage({
-      message_id: payload.message_id,
-      conversation_id: privateConversationId(profile.id, payload.sender_id),
-      sender_id: payload.sender_id,
-      recipient_id: payload.sender_id,
-      recipient_username: payload.sender_username || 'Unknown',
-      recipient_avatar_url: payload.sender_avatar_url || null,
-      content: payload.content,
-      created_at: payload.created_at,
-      direction: 'incoming',
-      status: 'delivered',
-      read: false
-    });
+    let messagePayload = payload;
+    if (payload._databaseEvent) {
+      const peerId = payload.sender_id === profile.id ? payload.recipient_id : payload.sender_id;
+      const peer = await getProfileById(peerId);
+      messagePayload = payload.sender_id === profile.id
+        ? { ...payload, recipient: peer }
+        : { ...payload, sender: peer };
+      await cachePrivateDatabaseMessage(messagePayload, profile);
+    } else {
+      await savePrivateMessage({
+        message_id: payload.message_id,
+        conversation_id: privateConversationId(profile.id, payload.sender_id),
+        sender_id: payload.sender_id,
+        recipient_id: payload.sender_id,
+        recipient_username: payload.sender_username || 'Unknown',
+        recipient_avatar_url: payload.sender_avatar_url || null,
+        content: payload.content,
+        created_at: payload.created_at,
+        direction: 'incoming',
+        status: 'delivered',
+        read: false
+      });
+    }
     const conversations = await getPrivateConversations();
     updatePrivateUnreadBadge(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
-    window.dispatchEvent(new CustomEvent('voidchat-private-message', { detail: payload }));
-    if (activeSection !== 'private' || document.hidden) {
+    window.dispatchEvent(new CustomEvent('voidchat-private-message', { detail: messagePayload }));
+    if ((!payload._databaseEvent || payload._databaseEvent === 'INSERT') && payload.sender_id !== profile.id && (activeSection !== 'private' || document.hidden)) {
       showChatToast({
-        title: `@${payload.sender_username || 'Direct Message'}`,
+        title: `@${messagePayload.sender?.display_name || messagePayload.sender?.username || payload.sender_username || 'Direct Message'}`,
         body: payload.content,
         badge: '@'
       });
     }
   });
+  try {
+    await syncPrivateMessages(profile);
+  } catch (error) {
+    console.error('Unable to sync private messages.', error);
+    showChatToast({ title: 'Private message sync failed', body: error.message || 'Unable to load private messages.', badge: '@' });
+  }
 
   const roomChannels = new Map();
   async function syncRoomSubscriptions() {
@@ -394,15 +410,21 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       for (const joinedRoom of rooms) {
         if (roomChannels.has(joinedRoom.id)) continue;
         const ch = roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
-          await saveRoomMessage({ ...payload, direction: 'incoming' });
-          window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: joinedRoom.id, message: payload } }));
-          if (activeRoomId !== joinedRoom.id || document.hidden) {
+          let message = payload;
+          if (payload._databaseEvent) {
+            const sender = await getProfileById(payload.sender_id);
+            message = { ...payload, sender, sender_username: sender?.display_name || sender?.username || 'Unknown' };
+          }
+          await saveRoomMessage({ ...message, direction: payload.sender_id === profile.id ? 'outgoing' : 'incoming' });
+          window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: joinedRoom.id, message } }));
+          const isNewMessage = !payload._databaseEvent || payload._databaseEvent === 'INSERT';
+          if (isNewMessage && payload.sender_id !== profile.id && (activeRoomId !== joinedRoom.id || document.hidden)) {
             roomUnreadCounts.set(joinedRoom.id, (roomUnreadCounts.get(joinedRoom.id) || 0) + 1);
             updateDocumentTitle();
             window.dispatchEvent(new CustomEvent('voidchat-room-unread', { detail: { counts: Object.fromEntries(roomUnreadCounts) } }));
             showChatToast({
-              title: `${joinedRoom.room_name} · ${payload.sender_username || 'Member'}`,
-              body: payload.content,
+              title: `${joinedRoom.room_name} · ${message.sender_username || 'Member'}`,
+              body: message.content,
               badge: '◫'
             });
           }
@@ -417,7 +439,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         }
       }
       updateDocumentTitle();
-    } catch (_error) {}
+    } catch (error) {
+      console.error('Unable to sync room subscriptions.', error);
+      showChatToast({ title: 'Room sync failed', body: error.message || 'Unable to load room messages.', badge: '◫' });
+    }
   }
   syncRoomSubscriptions();
   window.addEventListener('voidchat-rooms-changed', syncRoomSubscriptions);

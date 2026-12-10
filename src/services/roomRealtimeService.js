@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient.js';
-import { saveRoomMessage } from './roomChatStorageService.js';
+import { normalizeRoomMessage, saveRoomMessage } from './roomChatStorageService.js';
 import { subscribeChannel } from './subscribeChannel.js';
 
 const roomChannels = new Map();
@@ -11,8 +11,8 @@ export function roomBroadcastChannel(profile, roomId, onMessage) {
       config: { broadcast: { self: false } }
     });
     connection = { channel, callbacks: new Set(), references: 0 };
-    channel.on('broadcast', { event: 'message' }, async ({ payload }) => {
-      if (payload.room_id !== roomId || payload.sender_id === profile.id) return;
+    const dispatch = async (payload, isBroadcast = false) => {
+      if (payload.room_id !== roomId || (isBroadcast && payload.sender_id === profile.id)) return;
       for (const callback of [...connection.callbacks]) {
         try {
           await callback.onMessage(payload);
@@ -20,7 +20,14 @@ export function roomBroadcastChannel(profile, roomId, onMessage) {
           console.error('Room message handler failed.', error);
         }
       }
-    });
+    };
+    channel.on('broadcast', { event: 'message' }, ({ payload }) => dispatch(payload, true));
+    channel.on('postgres_changes', {
+      event: '*',
+      schema: 'public',
+      table: 'room_messages',
+      filter: `room_id=eq.${roomId}`
+    }, (payload) => dispatch({ ...normalizeRoomMessage(payload.new), _databaseEvent: payload.eventType }));
     connection.ready = subscribeChannel(channel);
     connection.ready.catch(() => {
       if (roomChannels.get(roomId) === connection) roomChannels.delete(roomId);
@@ -49,18 +56,23 @@ export function roomBroadcastChannel(profile, roomId, onMessage) {
   };
 }
 
-export async function sendRoomBroadcast(channel, profile, roomId, content) {
-  const message = {
-    message_id: crypto.randomUUID(),
-    room_id: roomId,
-    sender_id: profile.id,
+export async function sendRoomBroadcast(profile, roomId, content) {
+  const { data, error } = await supabase
+    .from('room_messages')
+    .insert({
+      message_id: crypto.randomUUID(),
+      room_id: roomId,
+      sender_id: profile.id,
+      content
+    })
+    .select('message_id, room_id, sender_id, content, created_at, edited_at, is_deleted, sender:profiles!room_messages_sender_id_fkey(username, display_name)')
+    .single();
+  if (error) throw error;
+  const message = normalizeRoomMessage({
+    ...data,
     sender_username: profile.display_name || profile.username,
-    content,
-    created_at: new Date().toISOString(),
     direction: 'outgoing'
-  };
-  const status = await channel.send({ type: 'broadcast', event: 'message', payload: message });
-  if (status !== 'ok') throw new Error('Room message could not be delivered.');
+  });
   await saveRoomMessage(message);
   return message;
 }

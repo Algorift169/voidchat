@@ -80,8 +80,8 @@ See [database/README.md](database/README.md) for execution order, RLS, views, in
 ## Communication sections
 
 - **Universal Chat:** public persistent messages, profile popup, realtime, presence, and server-side three-day retention.
-- **Private Chat:** local IndexedDB history and temporary Supabase Realtime Broadcast delivery. No private message bodies are stored in PostgreSQL. Offline delivery, cross-device sync, and end-to-end encryption are not guaranteed.
-- **Rooms:** room metadata, Room IDs, avatars, and membership are persistent in PostgreSQL; room message bodies use IndexedDB and temporary Broadcast delivery. Unique cryptographic Room IDs, membership RLS, create/join modals, and room information/copy controls remain in Supabase.
+- **Private Chat:** messages persist in PostgreSQL and synchronize to a local IndexedDB cache, with Realtime updates and read receipts. Messages are not end-to-end encrypted.
+- **Rooms:** room metadata, Room IDs, membership, and messages persist in PostgreSQL; room members receive Realtime updates, with IndexedDB used as a local cache. Unique cryptographic Room IDs, membership RLS, create/join modals, and room information/copy controls remain in Supabase.
 
 ## Manual test checklist
 

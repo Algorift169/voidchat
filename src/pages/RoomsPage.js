@@ -1,5 +1,5 @@
 import { createRoom, joinRoom, getMyRooms, getRoomMembers, leaveRoom, deleteRoom, updateRoomProfile, uploadRoomAvatar } from '../services/roomService.js';
-import { getRoomMessages, saveRoomMessage, deleteRoomMessages, deleteRoomMessage, updateRoomMessage } from '../services/roomChatStorageService.js';
+import { getRoomMessages, syncRoomMessages, saveRoomMessage, deleteRoomMessages, deleteRoomMessage, updateRoomMessage } from '../services/roomChatStorageService.js';
 import { roomBroadcastChannel, sendRoomBroadcast } from '../services/roomRealtimeService.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
@@ -162,7 +162,7 @@ async function RoomChatPage({ profile, room }) {
 
   let history = [];
   try {
-    history = await getRoomMessages(room.id);
+    history = await syncRoomMessages(room.id);
     if (!history.length && profile.id === room.owner_id) {
       const notice = { message_id:crypto.randomUUID(), room_id:room.id, sender_id:room.owner_id, type:'notice', content:`@${profile.username} created the room`, created_at:new Date().toISOString() };
       await saveRoomMessage(notice);
@@ -205,18 +205,14 @@ async function RoomChatPage({ profile, room }) {
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  const realtimeConnection = roomBroadcastChannel(profile, room.id, async (message) => {
-    await saveRoomMessage(message);
-    window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: room.id, message } }));
-  });
-  const { channel: realtime, ready } = realtimeConnection;
+  const realtimeConnection = roomBroadcastChannel(profile, room.id, async () => {});
+  const { ready } = realtimeConnection;
   ready.catch((error) => {
     statusMessage.textContent = error.message || 'Realtime connection failed.';
   });
   const handleRoomMessage = (event) => {
     if (event.detail.roomId === room.id) {
-      renderMessage(event.detail.message);
-      scroll.scrollTop = scroll.scrollHeight;
+      refreshLocalMessages();
     }
   };
   window.addEventListener('voidchat-room-message', handleRoomMessage);
@@ -239,7 +235,7 @@ async function RoomChatPage({ profile, room }) {
     if (!content) return;
     try {
       await ready;
-      await sendRoomBroadcast(realtime, profile, room.id, content);
+      await sendRoomBroadcast(profile, room.id, content);
       form.reset();
       form.content.style.height = 'auto';
       statusMessage.textContent = '';

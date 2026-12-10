@@ -1,5 +1,5 @@
--- PRIVATE CHAT ARCHITECTURE: no private_messages table is created.
--- Private message bodies are stored only in IndexedDB on each user's device.
--- Temporary delivery uses authenticated Supabase Realtime Broadcast channels.
--- The sender and recipient should acknowledge message receipt for delivered status.
--- Clearing browser storage permanently removes local private history; PostgreSQL never has a copy.
+-- Private and room messages persist in public.private_messages and public.room_messages.
+-- Migration 21 creates both tables, participant/member RLS, indexes, read receipts,
+-- and Supabase Realtime publication entries. Apply it after migrations 09 through 20.
+-- IndexedDB is a local cache; per-device deletions are intentionally not synced.
+-- Messages are readable by PostgreSQL administrators and are not end-to-end encrypted.

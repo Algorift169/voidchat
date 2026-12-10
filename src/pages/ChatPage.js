@@ -353,6 +353,31 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       })
     : null;
 
+  let privateSyncPromise = null;
+  let lastPrivateSyncAt = 0;
+  const syncPrivateInbox = async (force = false) => {
+    if (!navigator.onLine || privateSyncPromise) return privateSyncPromise;
+    if (!force && Date.now() - lastPrivateSyncAt < 5000) return;
+    lastPrivateSyncAt = Date.now();
+    privateSyncPromise = (async () => {
+      await syncPrivateMessages(profile);
+      const conversations = await getPrivateConversations();
+      updatePrivateUnreadBadge(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
+      window.dispatchEvent(new CustomEvent('voidchat-private-sync'));
+    })();
+    try {
+      await privateSyncPromise;
+    } catch (error) {
+      console.error('Unable to sync private messages.', error);
+      showChatToast({ title: 'Private message sync failed', body: error.message || 'Unable to load private messages.', badge: '@' });
+    } finally {
+      privateSyncPromise = null;
+    }
+  };
+  const handlePrivateReconnect = () => {
+    if (document.visibilityState !== 'hidden') void syncPrivateInbox();
+  };
+
   const privateInbox = await privateInboxChannel(profile, async (payload) => {
     let messagePayload = payload;
     if (payload._databaseEvent) {
@@ -388,12 +413,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       });
     }
   });
-  try {
-    await syncPrivateMessages(profile);
-  } catch (error) {
-    console.error('Unable to sync private messages.', error);
-    showChatToast({ title: 'Private message sync failed', body: error.message || 'Unable to load private messages.', badge: '@' });
-  }
+  window.addEventListener('online', handlePrivateReconnect);
+  window.addEventListener('focus', handlePrivateReconnect);
+  document.addEventListener('visibilitychange', handlePrivateReconnect);
+  await syncPrivateInbox(true);
 
   const roomChannels = new Map();
   async function syncRoomSubscriptions() {
@@ -467,6 +490,9 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   root.cleanup = async () => {
     document.removeEventListener('click', handleDocumentClick);
     window.removeEventListener('voidchat-private-unread', handlePrivateUnread);
+    window.removeEventListener('online', handlePrivateReconnect);
+    window.removeEventListener('focus', handlePrivateReconnect);
+    document.removeEventListener('visibilitychange', handlePrivateReconnect);
     window.removeEventListener('voidchat-rooms-changed', syncRoomSubscriptions);
     for (const ch of roomChannels.values()) {
       await ch.release();

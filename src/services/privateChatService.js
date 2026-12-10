@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabaseClient.js';
 
 const DB_NAME = 'voidchat-private';
 const DB_VERSION = 2;
+const privateMessageSyncs = new Map();
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -102,24 +103,35 @@ export async function cachePrivateDatabaseMessage(row, profile) {
 }
 
 export async function syncPrivateMessages(profile) {
-  const pageSize = 500;
-  let offset = 0;
-  while (true) {
-    const { data, error } = await supabase
-      .from('private_messages')
-      .select(`
-        message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at,
-        sender:profiles!private_messages_sender_id_fkey(id, username, display_name, avatar_url),
-        recipient:profiles!private_messages_recipient_id_fkey(id, username, display_name, avatar_url)
-      `)
-      .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`)
-      .order('created_at', { ascending: true })
-      .order('message_id', { ascending: true })
-      .range(offset, offset + pageSize - 1);
-    if (error) throw error;
-    for (const row of data || []) await cachePrivateDatabaseMessage(row, profile);
-    if (!data || data.length < pageSize) return;
-    offset += pageSize;
+  const pendingSync = privateMessageSyncs.get(profile.id);
+  if (pendingSync) return pendingSync;
+
+  const sync = (async () => {
+    const pageSize = 500;
+    let offset = 0;
+    while (true) {
+      const { data, error } = await supabase
+        .from('private_messages')
+        .select(`
+          message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at,
+          sender:profiles!private_messages_sender_id_fkey(id, username, display_name, avatar_url),
+          recipient:profiles!private_messages_recipient_id_fkey(id, username, display_name, avatar_url)
+        `)
+        .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`)
+        .order('created_at', { ascending: true })
+        .order('message_id', { ascending: true })
+        .range(offset, offset + pageSize - 1);
+      if (error) throw error;
+      for (const row of data || []) await cachePrivateDatabaseMessage(row, profile);
+      if (!data || data.length < pageSize) return;
+      offset += pageSize;
+    }
+  })();
+  privateMessageSyncs.set(profile.id, sync);
+  try {
+    await sync;
+  } finally {
+    if (privateMessageSyncs.get(profile.id) === sync) privateMessageSyncs.delete(profile.id);
   }
 }
 

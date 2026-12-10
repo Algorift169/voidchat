@@ -214,13 +214,19 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       }
       if (renderActiveMessages) await renderActiveMessages();
     }
-    await syncPrivateMessages(profile);
     await refreshConversations();
   };
+  const handlePrivateSync = async () => {
+    if (active) await markPrivateConversationRead(active.conversationId, active.recipient.id);
+    await refreshConversations();
+    if (renderActiveMessages) await renderActiveMessages();
+  };
   window.addEventListener('voidchat-private-message', handleIncomingPrivateMessage);
+  window.addEventListener('voidchat-private-sync', handlePrivateSync);
 
   root.cleanup = async () => {
     window.removeEventListener('voidchat-private-message', handleIncomingPrivateMessage);
+    window.removeEventListener('voidchat-private-sync', handlePrivateSync);
     if (channelSetup) await supabase.removeChannel(channelSetup.channel);
   };
   await refreshConversations();

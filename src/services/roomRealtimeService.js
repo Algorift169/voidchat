@@ -15,7 +15,7 @@ export function roomBroadcastChannel(profile, roomId, onMessage) {
       if (payload.room_id !== roomId || payload.sender_id === profile.id) return;
       for (const callback of [...connection.callbacks]) {
         try {
-          await callback(payload);
+          await callback.onMessage(payload);
         } catch (error) {
           console.error('Room message handler failed.', error);
         }

@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabaseClient.js';
 import { saveRoomMessage } from './roomChatStorageService.js';
 import { subscribeChannel } from './subscribeChannel.js';
 
-export async function roomBroadcastChannel(profile, roomId, onMessage) {
+export function roomBroadcastChannel(profile, roomId, onMessage) {
   const channel = supabase.channel(`room-broadcast:${roomId}`, {
     config: { broadcast: { self: false } }
   });
@@ -10,7 +10,7 @@ export async function roomBroadcastChannel(profile, roomId, onMessage) {
     if (payload.room_id !== roomId || payload.sender_id === profile.id) return;
     onMessage(payload);
   });
-  return subscribeChannel(channel);
+  return { channel, ready: subscribeChannel(channel) };
 }
 
 export async function sendRoomBroadcast(channel, profile, roomId, content) {

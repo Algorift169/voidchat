@@ -393,7 +393,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       }
       for (const joinedRoom of rooms) {
         if (roomChannels.has(joinedRoom.id)) continue;
-        const ch = await roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
+        const { channel: ch, ready } = roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
           await saveRoomMessage({ ...payload, direction: 'incoming' });
           window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: joinedRoom.id, message: payload } }));
           if (activeRoomId !== joinedRoom.id || document.hidden) {
@@ -407,6 +407,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
             });
           }
         });
+        await ready;
         roomChannels.set(joinedRoom.id, ch);
       }
       updateDocumentTitle();

@@ -23,6 +23,7 @@ Run each file in the Supabase SQL Editor in this order:
 18. `migrations/15_room_local_chat.sql`
 19. `migrations/16_fix_room_rls_recursion.sql`
 20. `migrations/19_room_permission_fix.sql`
+21. `migrations/20_room_lifecycle_rpc_permissions.sql`
 
 ## Communication sections
 

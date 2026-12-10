@@ -97,9 +97,16 @@ export async function RoomsPage({ profile, unreadCounts = {} }) {
   }
 
   async function openRoom(room) {
-    const roomChat = await RoomChatPage({ profile, room });
-    root.dispatchEvent(new CustomEvent('voidchat-room-open', { bubbles: true, detail: { page: roomChat, cleanup: roomChat.cleanup, roomId: room.id } }));
-    root.replaceWith(roomChat);
+    try {
+      const roomChat = await RoomChatPage({ profile, room });
+      root.dispatchEvent(new CustomEvent('voidchat-room-open', { bubbles: true, detail: { page: roomChat, cleanup: roomChat.cleanup, roomId: room.id } }));
+      root.replaceWith(roomChat);
+    } catch (error) {
+      const message = document.createElement('p');
+      message.className = 'error-state';
+      message.textContent = error.message || 'Unable to open room.';
+      grid.prepend(message);
+    }
   }
 
   const handleRoomUnread = (event) => {
@@ -124,15 +131,23 @@ export async function RoomsPage({ profile, unreadCounts = {} }) {
 async function RoomChatPage({ profile, room }) {
   const root = document.createElement('section');
   root.className = 'room-chat-page';
-  const members = await getRoomMembers(room.id);
+  let members = [];
+  let loadError = '';
+  try {
+    members = await getRoomMembers(room.id);
+  } catch (error) {
+    loadError = error.message || 'Unable to load room members.';
+  }
   root.innerHTML = `
     <header class="room-chat-header"><button class="room-back" aria-label="Back">←</button><button class="room-info-button"><div class="room-header-avatar">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div><div><h1>${escapeHtml(room.room_name)}</h1><p>${members.length} member${members.length === 1 ? '' : 's'}</p></div></button><button class="room-chat-menu" aria-label="Room menu">⋯</button></header>
+    <p class="room-chat-status" role="status">${escapeHtml(loadError)}</p>
     <div class="room-message-scroll"><div class="room-messages"></div></div>
     <form class="room-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message room"></textarea><button type="submit">Send</button></form>`;
 
   const messagesEl = root.querySelector('.room-messages');
   const scroll = root.querySelector('.room-message-scroll');
   const form = root.querySelector('.room-composer');
+  const statusMessage = root.querySelector('.room-chat-status');
   const ids = new Set();
 
   function renderMessage(message) {
@@ -146,11 +161,16 @@ async function RoomChatPage({ profile, room }) {
     messagesEl.appendChild(article);
   }
 
-  const history = await getRoomMessages(room.id);
-  if (!history.length && profile.id === room.owner_id) {
-    const notice = { message_id:crypto.randomUUID(), room_id:room.id, sender_id:room.owner_id, type:'notice', content:`@${profile.username} created the room`, created_at:new Date().toISOString() };
-    await saveRoomMessage(notice);
-    history.push(notice);
+  let history = [];
+  try {
+    history = await getRoomMessages(room.id);
+    if (!history.length && profile.id === room.owner_id) {
+      const notice = { message_id:crypto.randomUUID(), room_id:room.id, sender_id:room.owner_id, type:'notice', content:`@${profile.username} created the room`, created_at:new Date().toISOString() };
+      await saveRoomMessage(notice);
+      history.push(notice);
+    }
+  } catch (error) {
+    statusMessage.textContent = error.message || 'Unable to load local room history.';
   }
   history.forEach(renderMessage);
   scroll.scrollTop = scroll.scrollHeight;
@@ -186,9 +206,12 @@ async function RoomChatPage({ profile, room }) {
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  const realtime = await roomBroadcastChannel(profile, room.id, async (message) => {
+  const { channel: realtime, ready } = roomBroadcastChannel(profile, room.id, async (message) => {
     await saveRoomMessage(message);
     window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: room.id, message } }));
+  });
+  ready.catch((error) => {
+    statusMessage.textContent = error.message || 'Realtime connection failed.';
   });
   const handleRoomMessage = (event) => {
     if (event.detail.roomId === room.id) {
@@ -214,8 +237,16 @@ async function RoomChatPage({ profile, room }) {
     event.preventDefault();
     const content = form.content.value.trim();
     if (!content) return;
-    try { await sendRoomBroadcast(realtime, profile, room.id, content); form.reset(); form.content.style.height = 'auto'; await getRoomMessages(room.id).then((messages) => messages.forEach(renderMessage)); }
-    catch (error) { window.alert(error.message || 'Unable to send message.'); }
+    try {
+      await ready;
+      await sendRoomBroadcast(realtime, profile, room.id, content);
+      form.reset();
+      form.content.style.height = 'auto';
+      statusMessage.textContent = '';
+      await getRoomMessages(room.id).then((messages) => messages.forEach(renderMessage));
+    } catch (error) {
+      statusMessage.textContent = error.message || 'Unable to send message.';
+    }
   });
 
   async function returnToRooms() {
@@ -234,8 +265,30 @@ async function RoomChatPage({ profile, room }) {
     positionFloatingMenu(menu, event.currentTarget);
     menu.querySelector('[data-action="profile"]').addEventListener('click', () => { menu.remove(); root.querySelector('.room-info-button').click(); });
     menu.querySelector('[data-action="delete-chat"]').addEventListener('click', async () => { if (confirm('Delete this room chat from this device?')) { await deleteRoomMessages(room.id); await refreshLocalMessages(); menu.remove(); } });
-    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => { if (confirm('Delete this room for all users?')) { await deleteRoom(room.id); await deleteRoomMessages(room.id); window.dispatchEvent(new CustomEvent('voidchat-rooms-changed')); menu.remove(); await returnToRooms(); } });
-    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => { if (confirm('Leave this room?')) { await leaveRoom(room.id); await deleteRoomMessages(room.id); window.dispatchEvent(new CustomEvent('voidchat-rooms-changed')); menu.remove(); await returnToRooms(); } });
+    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => {
+      if (!confirm('Delete this room for all users?')) return;
+      try {
+        await deleteRoom(room.id);
+        await deleteRoomMessages(room.id);
+        window.dispatchEvent(new CustomEvent('voidchat-rooms-changed'));
+        menu.remove();
+        await returnToRooms();
+      } catch (error) {
+        statusMessage.textContent = error.message || 'Unable to delete room.';
+      }
+    });
+    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => {
+      if (!confirm('Leave this room?')) return;
+      try {
+        await leaveRoom(room.id);
+        await deleteRoomMessages(room.id);
+        window.dispatchEvent(new CustomEvent('voidchat-rooms-changed'));
+        menu.remove();
+        await returnToRooms();
+      } catch (error) {
+        statusMessage.textContent = error.message || 'Unable to leave room.';
+      }
+    });
   });
 
   root.querySelector('.room-back').addEventListener('click', returnToRooms);

@@ -47,9 +47,11 @@ async function renderSession(session) {
     cleanup = chat.cleanup;
     renderedUserId = session.user.id;
   } catch (error) {
-    app.replaceChildren(LandingPage({ onLogin: login, onRegister: register }));
-    const message = app.querySelector('.form-message');
-    if (message) message.textContent = error.message || 'Unable to load VoidChat.';
+    const errorPage = document.createElement('main');
+    errorPage.className = 'auth-shell';
+    errorPage.innerHTML = `<section class="auth-card"><p class="form-message" role="alert">${escapeError(error)}</p><button class="primary-button logout-after-error" type="button">Sign out</button></section>`;
+    errorPage.querySelector('.logout-after-error').addEventListener('click', logout);
+    app.replaceChildren(errorPage);
   } finally {
     rendering = false;
     if (pendingSession !== undefined) {
@@ -62,3 +64,9 @@ async function renderSession(session) {
 
 onAuthState(renderSession);
 getSession().then(renderSession);
+
+function escapeError(error) {
+  const element = document.createElement('div');
+  element.textContent = error instanceof Error ? error.message : 'Unable to load VoidChat.';
+  return element.innerHTML;
+}

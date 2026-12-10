@@ -83,11 +83,16 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       messagesEl.innerHTML = '<div class="empty-state"><h2>Global Chat unavailable</h2><p>You can still use Private Chat and Rooms.</p></div>';
       return;
     }
-    const messages = await loadMessages(room.id);
-    messages.forEach(renderMessage);
-    if (messages.length) oldestCreatedAt = messages[0].created_at;
-    loadMore.hidden = messages.length < 50;
-    scroll.scrollTop = scroll.scrollHeight;
+    try {
+      const messages = await loadMessages(room.id);
+      messages.forEach(renderMessage);
+      if (messages.length) oldestCreatedAt = messages[0].created_at;
+      loadMore.hidden = messages.length < 50;
+      scroll.scrollTop = scroll.scrollHeight;
+    } catch (error) {
+      messagesEl.innerHTML = '<div class="empty-state"><h2>Messages unavailable</h2><p>You can still use Private Chat and Rooms.</p></div>';
+      loadMore.hidden = true;
+    }
   }
 
   loadMore.addEventListener('click', async () => {

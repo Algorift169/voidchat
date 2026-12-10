@@ -2,20 +2,30 @@ import { getPrivateConversations, getPrivateMessages, deletePrivateConversation,
 import { conversationChannel, sendPrivateBroadcast } from '../services/privateRealtimeService.js';
 import { supabase } from '../lib/supabaseClient.js';
 import { formatMessageTime } from '../utils/formatDate.js';
+import { positionFloatingMenu } from '../utils/floatingMenu.js';
 
 export async function PrivateChatPage({ profile, initialRecipient = null, onUnreadChange = null }) {
   const root = document.createElement('section');
   root.className = 'private-chat-page';
-  root.innerHTML = `<aside class="private-conversation-list"><header><h1>Private Chat</h1></header><div class="private-conversations"></div></aside><div class="private-empty"><h2>Select a conversation</h2><p>Open someone from Universal Chat to start a direct message.</p></div>`;
+  root.innerHTML = `<aside class="private-conversation-list"><header><h1>Private Chat</h1></header><div class="private-conversations"></div></aside>`;
 
   let active = null;
   let channelSetup = null;
   const list = root.querySelector('.private-conversations');
 
+  function showEmptyState() {
+    if (root.querySelector('.private-empty')) return;
+    const empty = document.createElement('div');
+    empty.className = 'private-empty';
+    empty.innerHTML = '<h2>Select a conversation</h2><p>Open someone from Universal Chat to start a direct message.</p>';
+    root.appendChild(empty);
+  }
+  showEmptyState();
+
   async function refreshConversations() {
     const conversations = await getPrivateConversations();
-    onUnreadChange?.(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
-    onUnreadChange?.(conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0));
+    const unreadTotal = conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0);
+    onUnreadChange?.(unreadTotal);
     if (!conversations.length) {
       list.innerHTML = '<div class="private-empty-list">No conversations yet</div>';
       return;
@@ -33,8 +43,11 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       await deletePrivateConversation(item.dataset.id);
       if (active?.conversationId === item.dataset.id) {
         if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+        channelSetup = null;
         root.querySelector('.private-chat-window')?.remove();
         active = null;
+        root.classList.remove('has-active-chat');
+        showEmptyState();
       }
       await refreshConversations();
     }));
@@ -54,9 +67,19 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
 
     const windowElement = document.createElement('section');
     windowElement.className = 'private-chat-window';
-    windowElement.innerHTML = `<header><h1>${escapeHtml(recipient.username)}</h1><p>Device-only local history</p><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
+    windowElement.innerHTML = `<header><button class="private-back" type="button" aria-label="Back to conversations">←</button><div class="private-chat-title"><h1>${escapeHtml(recipient.username)}</h1><p>Device-only local history</p></div><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
     root.querySelector('.private-empty')?.remove();
+    root.classList.add('has-active-chat');
     root.appendChild(windowElement);
+
+    windowElement.querySelector('.private-back').addEventListener('click', async () => {
+      if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+      channelSetup = null;
+      windowElement.remove();
+      active = null;
+      root.classList.remove('has-active-chat');
+      showEmptyState();
+    });
 
     const messagesEl = windowElement.querySelector('.private-messages');
     const scroll = windowElement.querySelector('.private-message-scroll');
@@ -78,13 +101,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       const menu = document.createElement('div');
       menu.className = 'chat-context-menu';
       menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
-      const rect = trigger.getBoundingClientRect();
-      const left = Math.min(Math.max(8, rect.right - 170), window.innerWidth - 178);
-      const menuHeight = 126;
-      const top = rect.bottom + menuHeight > window.innerHeight ? Math.max(8, rect.top - menuHeight - 6) : rect.bottom + 6;
-      menu.style.left = `${left}px`;
-      menu.style.top = `${top}px`;
-      document.body.appendChild(menu);
+      positionFloatingMenu(menu, trigger);
       menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
         const edited = prompt('Edit private message', message.content);
         if (edited?.trim()) await updatePrivateMessage(message.message_id, { content: edited.trim() });
@@ -112,11 +129,20 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       const menu = document.createElement('div');
       menu.className = 'chat-context-menu';
       menu.innerHTML = '<button data-action="delete">Delete chat locally</button>';
-      const rect = event.currentTarget.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, rect.right - 170)}px`;
-      menu.style.top = `${rect.bottom + 6}px`;
-      document.body.appendChild(menu);
-      menu.querySelector('[data-action="delete"]').addEventListener('click', async () => { if (confirm('Delete this private chat locally?')) { await deletePrivateConversation(conversation.conversation_id); windowElement.remove(); await refreshConversations(); } menu.remove(); });
+      positionFloatingMenu(menu, event.currentTarget);
+      menu.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+        if (confirm('Delete this private chat locally?')) {
+          if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+          channelSetup = null;
+          await deletePrivateConversation(conversation.conversation_id);
+          windowElement.remove();
+          active = null;
+          root.classList.remove('has-active-chat');
+          showEmptyState();
+          await refreshConversations();
+        }
+        menu.remove();
+      });
     });
 
     channelSetup = conversationChannel(profile, recipient, async (payload) => {
@@ -147,6 +173,18 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       await renderMessages();
     });
 
+    form.content.addEventListener('input', () => {
+      form.content.style.height = 'auto';
+      form.content.style.height = `${Math.min(form.content.scrollHeight, 120)}px`;
+    });
+
+    form.content.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       const content = form.content.value.trim();
@@ -154,6 +192,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       try {
         await sendPrivateBroadcast(channelSetup.channel, profile, recipient, content);
         form.reset();
+        form.content.style.height = 'auto';
         await renderMessages();
         await refreshConversations();
       } catch (error) {

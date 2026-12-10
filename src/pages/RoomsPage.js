@@ -3,6 +3,7 @@ import { getRoomMessages, saveRoomMessage, deleteRoomMessages, deleteRoomMessage
 import { roomBroadcastChannel, sendRoomBroadcast } from '../services/roomRealtimeService.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 import { supabase } from '../lib/supabaseClient.js';
+import { positionFloatingMenu } from '../utils/floatingMenu.js';
 
 export async function RoomsPage({ profile }) {
   const root = document.createElement('section');
@@ -77,10 +78,7 @@ export async function RoomsPage({ profile }) {
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
     menu.innerHTML = `<button data-action="open">Open room</button><button data-action="leave">Leave room</button>${room.owner_id === profile.id ? '<button data-action="delete">Delete room</button>' : ''}`;
-    const rect = trigger.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
-    menu.style.top = `${rect.bottom + 6}px`;
-    document.body.appendChild(menu);
+    positionFloatingMenu(menu, trigger);
     menu.querySelector('[data-action="open"]').addEventListener('click', () => { menu.remove(); openRoom(room); });
     menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => {
       if (!confirm('Leave this room?')) return;
@@ -93,7 +91,9 @@ export async function RoomsPage({ profile }) {
   }
 
   async function openRoom(room) {
-    root.replaceWith(await RoomChatPage({ profile, room }));
+    const roomChat = await RoomChatPage({ profile, room });
+    root.dispatchEvent(new CustomEvent('voidchat-room-open', { bubbles: true, detail: { page: roomChat, cleanup: roomChat.cleanup } }));
+    root.replaceWith(roomChat);
   }
 
   await refresh();
@@ -137,10 +137,7 @@ async function RoomChatPage({ profile, room }) {
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
     menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
-    const rect = trigger.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
-    menu.style.top = `${rect.bottom + 6}px`;
-    document.body.appendChild(menu);
+    positionFloatingMenu(menu, trigger);
     menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
       const edited = prompt('Edit message', message.content);
       if (edited?.trim()) {
@@ -171,34 +168,46 @@ async function RoomChatPage({ profile, room }) {
     renderMessage(payload);
   });
 
+  form.content.addEventListener('input', () => {
+    form.content.style.height = 'auto';
+    form.content.style.height = `${Math.min(form.content.scrollHeight, 120)}px`;
+  });
+
+  form.content.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const content = form.content.value.trim();
     if (!content) return;
-    try { await sendRoomBroadcast(realtime, profile, room.id, content); form.reset(); await getRoomMessages(room.id).then((messages) => messages.forEach(renderMessage)); }
+    try { await sendRoomBroadcast(realtime, profile, room.id, content); form.reset(); form.content.style.height = 'auto'; await getRoomMessages(room.id).then((messages) => messages.forEach(renderMessage)); }
     catch (error) { window.alert(error.message || 'Unable to send message.'); }
   });
+
+  async function returnToRooms() {
+    await supabase.removeChannel(realtime);
+    const roomsPage = await RoomsPage({ profile });
+    root.dispatchEvent(new CustomEvent('voidchat-room-back', { bubbles: true, detail: { page: roomsPage, cleanup: roomsPage.cleanup || null } }));
+    root.replaceWith(roomsPage);
+  }
 
   root.querySelector('.room-chat-menu').addEventListener('click', (event) => {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
     menu.innerHTML = `<button data-action="profile">Room profile</button><button data-action="delete-chat">Delete local chat</button><button data-action="leave">Leave room</button>${room.owner_id === profile.id ? '<button data-action="delete-room">Delete room</button>' : ''}`;
-    const rect = event.currentTarget.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
-    menu.style.top = `${rect.bottom + 6}px`;
-    document.body.appendChild(menu);
+    positionFloatingMenu(menu, event.currentTarget);
     menu.querySelector('[data-action="profile"]').addEventListener('click', () => { menu.remove(); root.querySelector('.room-info-button').click(); });
     menu.querySelector('[data-action="delete-chat"]').addEventListener('click', async () => { if (confirm('Delete this room chat from this device?')) { await deleteRoomMessages(room.id); await refreshLocalMessages(); menu.remove(); } });
-    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => { if (confirm('Delete this room for all users?')) { await deleteRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); const roomsPage = await RoomsPage({ profile }); root.replaceWith(roomsPage); } });
-    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => { if (confirm('Leave this room?')) { await leaveRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); const roomsPage = await RoomsPage({ profile }); root.replaceWith(roomsPage); } });
+    menu.querySelector('[data-action="delete-room"]')?.addEventListener('click', async () => { if (confirm('Delete this room for all users?')) { await deleteRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); await returnToRooms(); } });
+    menu.querySelector('[data-action="leave"]')?.addEventListener('click', async () => { if (confirm('Leave this room?')) { await leaveRoom(room.id); await deleteRoomMessages(room.id); menu.remove(); await returnToRooms(); } });
   });
 
-  root.querySelector('.room-back').addEventListener('click', async () => {
-    const roomsPage = await RoomsPage({ profile });
-    root.dispatchEvent(new CustomEvent('voidchat-room-back', { bubbles:true, detail:{ page: roomsPage } }));
-    root.replaceWith(roomsPage);
-  });
+  root.querySelector('.room-back').addEventListener('click', returnToRooms);
   root.querySelector('.room-info-button').addEventListener('click', () => {
     const owner = members.find((member) => member.id === room.owner_id);
     const backdrop = document.createElement('div');

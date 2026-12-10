@@ -10,6 +10,7 @@ export function LandingPage({ onLogin, onRegister }) {
       <p>A quiet, shared room for conversation without profiles, followers, or personal details.</p>
     </section>
     <section class="auth-card" aria-label="Authentication">
+      <div class="auth-mobile-brand"><div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div></div>
       <div class="auth-tabs">
         <button class="auth-tab active" data-tab="login">Sign in</button>
         <button class="auth-tab" data-tab="register">Sign up</button>

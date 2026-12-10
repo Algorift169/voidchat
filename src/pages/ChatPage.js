@@ -9,6 +9,7 @@ import { RoomsPage } from './RoomsPage.js';
 import { getProfileById } from '../services/profileService.js';
 import { privateInboxChannel } from '../services/privateRealtimeService.js';
 import { getPrivateConversations, savePrivateMessage, privateConversationId } from '../services/privateChatService.js';
+import { positionFloatingMenu } from '../utils/floatingMenu.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -25,7 +26,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
     <section class="chat-area">
-      <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><button class="universal-chat-menu" aria-label="Chat menu">⋯</button><div class="header-count"><span></span><strong>0 online</strong></div></header>
+      <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><button class="header-count" type="button" aria-label="View online users"><span></span><strong>0 online</strong></button><button class="universal-chat-menu" aria-label="Chat menu">⋯</button></header>
       <div class="message-scroll" aria-live="polite"><button class="load-more" hidden>Load older messages</button><div class="messages"></div></div>
       <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message Global Chat" aria-label="Message"></textarea><div class="composer-meta"><span class="char-count">0 / 2000</span><button class="send-button" type="submit" aria-label="Send message">Send</button></div></form>
     </section>`;
@@ -53,7 +54,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         <div class="message-meta"><strong>${escapeHtml(message.display_name || message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
         <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
       </div>
-      ${message.is_deleted ? '' : `<button class="report-button" title="Report message" aria-label="Report message">Report</button>`}${message.sender_id === profile.id && !message.is_deleted ? '<button class="universal-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+      ${message.sender_id !== profile.id && !message.is_deleted ? `<button class="report-button" title="Report message" aria-label="Report message">Report</button>` : ''}${message.sender_id === profile.id && !message.is_deleted ? '<button class="universal-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
     article.querySelector('.report-button')?.addEventListener('click', async () => {
       const reason = window.prompt('Why are you reporting this message?');
       if (!reason?.trim()) return;
@@ -130,13 +131,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
     menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>';
-    const rect = trigger.getBoundingClientRect();
-    const left = Math.min(Math.max(8, rect.right - 170), window.innerWidth - 178);
-    const menuHeight = 84;
-    const top = rect.bottom + menuHeight > window.innerHeight ? Math.max(8, rect.top - menuHeight - 6) : rect.bottom + 6;
-    menu.style.left = `${left}px`;
-    menu.style.top = `${top}px`;
-    document.body.appendChild(menu);
+    positionFloatingMenu(menu, trigger);
     menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
       const content = prompt('Edit message', message.content);
       if (content?.trim()) {
@@ -158,10 +153,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
     menu.innerHTML = '<button data-action="clear">Clear chat locally</button>';
-    const rect = event.currentTarget.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, rect.right - 170)}px`;
-    menu.style.top = `${rect.bottom + 6}px`;
-    document.body.appendChild(menu);
+    positionFloatingMenu(menu, event.currentTarget);
     menu.querySelector('[data-action="clear"]').addEventListener('click', () => { if (confirm('Clear Universal Chat view on this device?')) { messagesEl.innerHTML=''; ids.clear(); } menu.remove(); });
   });
 
@@ -177,15 +169,36 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     if (!badge) return;
     badge.hidden = count <= 0;
   }
-  window.addEventListener('voidchat-private-unread', (event) => {
+  const handlePrivateUnread = (event) => {
     updatePrivateUnreadBadge(event.detail.count);
-  });
+  };
+  window.addEventListener('voidchat-private-unread', handlePrivateUnread);
 
   const chatArea = root.querySelector('.chat-area');
   let activeContent = chatArea;
   let activeSectionCleanup = null;
-  root.addEventListener('voidchat-room-back', (event) => {
+  let latestOnlineUsers = [];
+
+  const syncSectionContent = (event) => {
     activeContent = event.detail.page;
+    activeSectionCleanup = event.detail.cleanup || null;
+  };
+  root.addEventListener('voidchat-room-back', syncSectionContent);
+  root.addEventListener('voidchat-room-open', syncSectionContent);
+
+  root.querySelector('.header-count').addEventListener('click', () => {
+    document.querySelector('.online-modal-backdrop')?.remove();
+    const backdrop = document.createElement('div');
+    backdrop.className = 'room-modal-backdrop online-modal-backdrop';
+    backdrop.innerHTML = `
+      <section class="room-modal online-modal" role="dialog" aria-modal="true" aria-label="Online users">
+        <header><h2>Online (${latestOnlineUsers.length})</h2><button class="room-modal-close" aria-label="Close">×</button></header>
+        <ul class="online-modal-list">${latestOnlineUsers.length ? latestOnlineUsers.map((user) => `<li><span class="online-dot"></span><span>${escapeHtml(user.username)}</span></li>`).join('') : '<li class="online-modal-empty">No one else online right now.</li>'}</ul>
+      </section>`;
+    const close = () => backdrop.remove();
+    backdrop.querySelector('.room-modal-close').addEventListener('click', close);
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
+    document.body.appendChild(backdrop);
   });
   root.querySelectorAll('.section-nav').forEach((button) => button.classList.toggle('active', button.dataset.section === 'universal'));
   root.querySelectorAll('.section-nav').forEach((button) => button.addEventListener('click', async () => {
@@ -243,10 +256,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       </section>
       <button data-action="view">View Profile</button>
       <button data-action="direct" ${user.id === profile.id ? 'disabled' : ''}>Direct Message</button>`;
-    const rect = trigger.getBoundingClientRect();
-    menu.style.left = `${Math.min(rect.left, window.innerWidth - 260)}px`;
-    menu.style.top = `${rect.bottom + 6}px`;
-    document.body.appendChild(menu);
+    positionFloatingMenu(menu, trigger, { alignRight: false });
 
     menu.querySelector('[data-action="view"]').addEventListener('click', () => {
       menu.querySelector('.user-profile-card').classList.toggle('expanded');
@@ -264,11 +274,16 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
 
   root.querySelector('.open-profile-details').addEventListener('click', openProfile);
   initializePrivateUnreadBadge();
-  document.addEventListener('click', (event) => {
-    if (!event.target.closest('.chat-context-menu') && !event.target.closest('.universal-message-menu')) {
+  const menuTriggerSelector = '.universal-chat-menu, .universal-message-menu, .room-card-menu, .room-chat-menu, .room-message-menu, .private-chat-menu, .private-message-menu';
+  const handleDocumentClick = (event) => {
+    if (!event.target.closest('.chat-context-menu') && !event.target.closest(menuTriggerSelector)) {
       document.querySelector('.chat-context-menu')?.remove();
     }
-  });
+    if (!event.target.closest('.user-profile-menu') && !event.target.closest('.user-profile-trigger')) {
+      document.querySelector('.user-profile-menu')?.remove();
+    }
+  };
+  document.addEventListener('click', handleDocumentClick);
   await initialLoad();
 
   const realtime = subscribeToMessages(room.id, async (payload) => {
@@ -299,14 +314,25 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
 
   const presence = createPresence(room.id, profile, (users) => {
     const unique = [...new Map(users.map((user) => [user.id, user])).values()];
+    latestOnlineUsers = unique;
     root.querySelector('.online-count').textContent = unique.length;
     root.querySelector('.header-count strong').textContent = `${unique.length} online`;
     root.querySelector('.online-users').innerHTML = unique.map((user) =>
       `<li><span class="online-dot"></span><span>${escapeHtml(user.username)}</span></li>`
     ).join('');
+    const modal = document.querySelector('.online-modal');
+    if (modal) {
+      modal.querySelector('h2').textContent = `Online (${unique.length})`;
+      modal.querySelector('.online-modal-list').innerHTML = unique.length
+        ? unique.map((user) => `<li><span class="online-dot"></span><span>${escapeHtml(user.username)}</span></li>`).join('')
+        : '<li class="online-modal-empty">No one else online right now.</li>';
+    }
   });
 
   root.cleanup = async () => {
+    document.removeEventListener('click', handleDocumentClick);
+    window.removeEventListener('voidchat-private-unread', handlePrivateUnread);
+    if (activeSectionCleanup) await activeSectionCleanup();
     await supabase.removeChannel(privateInbox);
     await supabase.removeChannel(realtime);
     await supabase.removeChannel(presence);

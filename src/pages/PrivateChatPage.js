@@ -11,6 +11,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
 
   let active = null;
   let channelSetup = null;
+  let renderActiveMessages = null;
   const list = root.querySelector('.private-conversations');
 
   function showEmptyState() {
@@ -75,6 +76,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     windowElement.querySelector('.private-back').addEventListener('click', async () => {
       if (channelSetup) await supabase.removeChannel(channelSetup.channel);
       channelSetup = null;
+      renderActiveMessages = null;
       windowElement.remove();
       active = null;
       root.classList.remove('has-active-chat');
@@ -95,6 +97,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       });
       scroll.scrollTop = scroll.scrollHeight;
     }
+    renderActiveMessages = renderMessages;
 
     async function openPrivateMessageMenu(message, trigger) {
       document.querySelector('.chat-context-menu')?.remove();
@@ -201,7 +204,12 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     });
   }
 
-  const handleIncomingPrivateMessage = async () => {
+  const handleIncomingPrivateMessage = async (event) => {
+    const payload = event.detail;
+    if (payload && active?.conversationId === privateConversationId(profile.id, payload.sender_id)) {
+      await markPrivateConversationRead(active.conversationId);
+      if (renderActiveMessages) await renderActiveMessages();
+    }
     await refreshConversations();
   };
   window.addEventListener('voidchat-private-message', handleIncomingPrivateMessage);

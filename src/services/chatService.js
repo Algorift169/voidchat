@@ -7,7 +7,15 @@ export async function getGlobalRoom() {
     .eq('name', 'Global Chat')
     .maybeSingle();
   if (error) throw error;
-  return data;
+  if (data) return data;
+
+  const { data: fallback } = await supabase
+    .from('chat_rooms')
+    .select('id, name, description')
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  return fallback || null;
 }
 
 export async function loadMessages(roomId, before) {

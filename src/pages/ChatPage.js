@@ -17,8 +17,12 @@ import { showChatToast } from '../utils/toast.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
-  const room = await getGlobalRoom();
-  if (!room) throw new Error('Global Chat room is not available.');
+  let room = null;
+  try {
+    room = await getGlobalRoom();
+  } catch (_error) {}
+  const hasGlobalRoom = Boolean(room);
+  const displayRoom = room || { id: null, name: 'Global Chat', description: 'Universal room is currently unavailable.' };
 
   const root = document.createElement('main');
   root.className = 'chat-shell';
@@ -30,9 +34,9 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
     <section class="chat-area">
-      <header class="chat-header"><div><h1>${room.name}</h1><p>${room.description}</p></div><button class="header-count" type="button" aria-label="View online users"><span></span><strong>0 online</strong></button><button class="universal-chat-menu" aria-label="Chat menu">⋯</button></header>
+      <header class="chat-header"><div><h1>${displayRoom.name}</h1><p>${displayRoom.description}</p></div><button class="header-count" type="button" aria-label="View online users"><span></span><strong>0 online</strong></button><button class="universal-chat-menu" aria-label="Chat menu">⋯</button></header>
       <div class="message-scroll" aria-live="polite"><button class="load-more" hidden>Load older messages</button><div class="messages"></div></div>
-      <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message Global Chat" aria-label="Message"></textarea><div class="composer-meta"><span class="char-count">0 / 2000</span><button class="send-button" type="submit" aria-label="Send message">Send</button></div></form>
+      <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="${hasGlobalRoom ? 'Message Global Chat' : 'Global Chat is unavailable — use Private Chat or Rooms'}" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Message"></textarea><div class="composer-meta"><span class="char-count">0 / 2000</span><button class="send-button" type="submit" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Send message">Send</button></div></form>
     </section>`;
 
   const scroll = root.querySelector('.message-scroll');
@@ -75,6 +79,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   }
 
   async function initialLoad() {
+    if (!hasGlobalRoom) {
+      messagesEl.innerHTML = '<div class="empty-state"><h2>Global Chat unavailable</h2><p>You can still use Private Chat and Rooms.</p></div>';
+      return;
+    }
     const messages = await loadMessages(room.id);
     messages.forEach(renderMessage);
     if (messages.length) oldestCreatedAt = messages[0].created_at;
@@ -321,22 +329,24 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   document.addEventListener('click', handleDocumentClick);
   await initialLoad();
 
-  const realtime = subscribeToMessages(room.id, async (payload) => {
-    const { data } = await supabase.from('chat_history').select('*').eq('id', payload.new.id).maybeSingle();
-    if (data) {
-      renderMessage(data);
-      scroll.scrollTop = scroll.scrollHeight;
-      if (data.sender_id !== profile.id && (activeSection !== 'universal' || document.hidden)) {
-        universalUnread += 1;
-        updateDocumentTitle();
-        showChatToast({
-          title: `# ${room.name} · ${data.display_name || data.username || 'User'}`,
-          body: data.content,
-          badge: '#'
-        });
-      }
-    }
-  });
+  const realtime = hasGlobalRoom
+    ? subscribeToMessages(room.id, async (payload) => {
+        const { data } = await supabase.from('chat_history').select('*').eq('id', payload.new.id).maybeSingle();
+        if (data) {
+          renderMessage(data);
+          scroll.scrollTop = scroll.scrollHeight;
+          if (data.sender_id !== profile.id && (activeSection !== 'universal' || document.hidden)) {
+            universalUnread += 1;
+            updateDocumentTitle();
+            showChatToast({
+              title: `# ${displayRoom.name} · ${data.display_name || data.username || 'User'}`,
+              body: data.content,
+              badge: '#'
+            });
+          }
+        }
+      })
+    : null;
 
   const privateInbox = privateInboxChannel(profile, async (payload) => {
     await savePrivateMessage({
@@ -400,7 +410,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   syncRoomSubscriptions();
   window.addEventListener('voidchat-rooms-changed', syncRoomSubscriptions);
 
-  const presence = createPresence(room.id, profile, (users) => {
+  const presence = createPresence(displayRoom.id || 'global', profile, (users) => {
     const unique = [...new Map(users.map((user) => [user.id, user])).values()];
     latestOnlineUsers = unique;
     root.querySelector('.online-count').textContent = unique.length;
@@ -427,7 +437,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     roomChannels.clear();
     if (activeSectionCleanup) await activeSectionCleanup();
     await supabase.removeChannel(privateInbox);
-    await supabase.removeChannel(realtime);
+    if (realtime) await supabase.removeChannel(realtime);
     await supabase.removeChannel(presence);
   };
 

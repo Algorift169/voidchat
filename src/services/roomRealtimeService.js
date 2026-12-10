@@ -2,15 +2,51 @@ import { supabase } from '../lib/supabaseClient.js';
 import { saveRoomMessage } from './roomChatStorageService.js';
 import { subscribeChannel } from './subscribeChannel.js';
 
+const roomChannels = new Map();
+
 export function roomBroadcastChannel(profile, roomId, onMessage) {
-  const channel = supabase.channel(`room-broadcast:${roomId}`, {
-    config: { broadcast: { self: false } }
-  });
-  channel.on('broadcast', { event: 'message' }, ({ payload }) => {
-    if (payload.room_id !== roomId || payload.sender_id === profile.id) return;
-    onMessage(payload);
-  });
-  return { channel, ready: subscribeChannel(channel) };
+  let connection = roomChannels.get(roomId);
+  if (!connection) {
+    const channel = supabase.channel(`room-broadcast:${roomId}`, {
+      config: { broadcast: { self: false } }
+    });
+    connection = { channel, callbacks: new Set(), references: 0 };
+    channel.on('broadcast', { event: 'message' }, async ({ payload }) => {
+      if (payload.room_id !== roomId || payload.sender_id === profile.id) return;
+      for (const callback of [...connection.callbacks]) {
+        try {
+          await callback(payload);
+        } catch (error) {
+          console.error('Room message handler failed.', error);
+        }
+      }
+    });
+    connection.ready = subscribeChannel(channel);
+    connection.ready.catch(() => {
+      if (roomChannels.get(roomId) === connection) roomChannels.delete(roomId);
+    });
+    roomChannels.set(roomId, connection);
+  }
+
+  const registration = { onMessage };
+  connection.callbacks.add(registration);
+  connection.references += 1;
+  let released = false;
+
+  return {
+    channel: connection.channel,
+    ready: connection.ready,
+    async release() {
+      if (released) return;
+      released = true;
+      connection.callbacks.delete(registration);
+      connection.references -= 1;
+      if (connection.references === 0) {
+        if (roomChannels.get(roomId) === connection) roomChannels.delete(roomId);
+        await supabase.removeChannel(connection.channel);
+      }
+    }
+  };
 }
 
 export async function sendRoomBroadcast(channel, profile, roomId, content) {

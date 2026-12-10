@@ -386,14 +386,14 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       const currentIds = new Set(rooms.map((r) => r.id));
       for (const [id, ch] of roomChannels.entries()) {
         if (!currentIds.has(id)) {
-          await supabase.removeChannel(ch);
+          await ch.release();
           roomChannels.delete(id);
           roomUnreadCounts.delete(id);
         }
       }
       for (const joinedRoom of rooms) {
         if (roomChannels.has(joinedRoom.id)) continue;
-        const { channel: ch, ready } = roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
+        const ch = roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
           await saveRoomMessage({ ...payload, direction: 'incoming' });
           window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: joinedRoom.id, message: payload } }));
           if (activeRoomId !== joinedRoom.id || document.hidden) {
@@ -407,8 +407,14 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
             });
           }
         });
-        await ready;
         roomChannels.set(joinedRoom.id, ch);
+        try {
+          await ch.ready;
+        } catch (error) {
+          roomChannels.delete(joinedRoom.id);
+          await ch.release();
+          throw error;
+        }
       }
       updateDocumentTitle();
     } catch (_error) {}
@@ -438,7 +444,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     window.removeEventListener('voidchat-private-unread', handlePrivateUnread);
     window.removeEventListener('voidchat-rooms-changed', syncRoomSubscriptions);
     for (const ch of roomChannels.values()) {
-      await supabase.removeChannel(ch);
+      await ch.release();
     }
     roomChannels.clear();
     if (activeSectionCleanup) await activeSectionCleanup();

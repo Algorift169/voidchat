@@ -2,7 +2,6 @@ import { createRoom, joinRoom, getMyRooms, getRoomMembers, leaveRoom, deleteRoom
 import { getRoomMessages, saveRoomMessage, deleteRoomMessages, deleteRoomMessage, updateRoomMessage } from '../services/roomChatStorageService.js';
 import { roomBroadcastChannel, sendRoomBroadcast } from '../services/roomRealtimeService.js';
 import { formatMessageTime } from '../utils/formatDate.js';
-import { supabase } from '../lib/supabaseClient.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
 
 export async function RoomsPage({ profile, unreadCounts = {} }) {
@@ -206,10 +205,11 @@ async function RoomChatPage({ profile, room }) {
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  const { channel: realtime, ready } = roomBroadcastChannel(profile, room.id, async (message) => {
+  const realtimeConnection = roomBroadcastChannel(profile, room.id, async (message) => {
     await saveRoomMessage(message);
     window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: room.id, message } }));
   });
+  const { channel: realtime, ready } = realtimeConnection;
   ready.catch((error) => {
     statusMessage.textContent = error.message || 'Realtime connection failed.';
   });
@@ -251,7 +251,7 @@ async function RoomChatPage({ profile, room }) {
 
   async function returnToRooms() {
     window.removeEventListener('voidchat-room-message', handleRoomMessage);
-    await supabase.removeChannel(realtime);
+    await realtimeConnection.release();
     const roomsPage = await RoomsPage({ profile });
     root.dispatchEvent(new CustomEvent('voidchat-room-back', { bubbles: true, detail: { page: roomsPage, cleanup: roomsPage.cleanup || null } }));
     root.replaceWith(roomsPage);
@@ -309,7 +309,7 @@ async function RoomChatPage({ profile, room }) {
 
   root.cleanup = async () => {
     window.removeEventListener('voidchat-room-message', handleRoomMessage);
-    await supabase.removeChannel(realtime);
+    await realtimeConnection.release();
   };
   return root;
 }

@@ -148,7 +148,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       });
     });
 
-    channelSetup = conversationChannel(profile, recipient, async (payload) => {
+    channelSetup = await conversationChannel(profile, recipient, async (payload) => {
       await savePrivateMessage({
         message_id: payload.message_id,
         conversation_id: privateConversationId(profile.id, payload.sender_id),
@@ -193,7 +193,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       const content = form.content.value.trim();
       if (!content) return;
       try {
-        await sendPrivateBroadcast(channelSetup.channel, profile, recipient, content);
+        await sendPrivateBroadcast(profile, recipient, content);
         form.reset();
         form.content.style.height = 'auto';
         await renderMessages();

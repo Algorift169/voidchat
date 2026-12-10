@@ -148,7 +148,9 @@ async function RoomChatPage({ profile, room }) {
 
   const history = await getRoomMessages(room.id);
   if (!history.length && profile.id === room.owner_id) {
-    await saveRoomMessage({ message_id:crypto.randomUUID(), room_id:room.id, sender_id:room.owner_id, type:'notice', content:`@${profile.username} created the room`, created_at:new Date().toISOString() });
+    const notice = { message_id:crypto.randomUUID(), room_id:room.id, sender_id:room.owner_id, type:'notice', content:`@${profile.username} created the room`, created_at:new Date().toISOString() };
+    await saveRoomMessage(notice);
+    history.push(notice);
   }
   history.forEach(renderMessage);
   scroll.scrollTop = scroll.scrollHeight;
@@ -184,7 +186,10 @@ async function RoomChatPage({ profile, room }) {
     scroll.scrollTop = scroll.scrollHeight;
   }
 
-  const realtime = roomBroadcastChannel(profile, room.id, async () => {});
+  const realtime = await roomBroadcastChannel(profile, room.id, async (message) => {
+    await saveRoomMessage(message);
+    window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: room.id, message } }));
+  });
   const handleRoomMessage = (event) => {
     if (event.detail.roomId === room.id) {
       renderMessage(event.detail.message);

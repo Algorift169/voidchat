@@ -353,7 +353,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       })
     : null;
 
-  const privateInbox = privateInboxChannel(profile, async (payload) => {
+  const privateInbox = await privateInboxChannel(profile, async (payload) => {
     await savePrivateMessage({
       message_id: payload.message_id,
       conversation_id: privateConversationId(profile.id, payload.sender_id),
@@ -393,7 +393,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       }
       for (const joinedRoom of rooms) {
         if (roomChannels.has(joinedRoom.id)) continue;
-        const ch = roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
+        const ch = await roomBroadcastChannel(profile, joinedRoom.id, async (payload) => {
           await saveRoomMessage({ ...payload, direction: 'incoming' });
           window.dispatchEvent(new CustomEvent('voidchat-room-message', { detail: { roomId: joinedRoom.id, message: payload } }));
           if (activeRoomId !== joinedRoom.id || document.hidden) {

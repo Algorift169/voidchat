@@ -1,9 +1,10 @@
 import { supabase } from '../lib/supabaseClient.js';
 import { privateConversationId, savePrivateMessage } from './privateChatService.js';
+import { subscribeChannel } from './subscribeChannel.js';
 
-export function conversationChannel(profile, recipient, onMessage, onDelivered = null) {
+export async function conversationChannel(profile, recipient, onMessage, onDelivered = null) {
   const conversationId = privateConversationId(profile.id, recipient.id);
-  const channelName = `private:${conversationId}:${crypto.randomUUID()}`;
+  const channelName = `private:${conversationId}`;
   const channel = supabase.channel(channelName, { config: { broadcast: { self: false } } });
 
   channel.on('broadcast', { event: 'message' }, ({ payload }) => {
@@ -17,13 +18,11 @@ export function conversationChannel(profile, recipient, onMessage, onDelivered =
     onDelivered?.(payload);
   });
 
-  channel.subscribe((status) => {
-    if (status === 'SUBSCRIBED') channel.track?.({ user_id: profile.id });
-  });
+  await subscribeChannel(channel);
   return { channel, conversationId };
 }
 
-export function privateInboxChannel(profile, onMessage) {
+export async function privateInboxChannel(profile, onMessage) {
   const channel = supabase.channel(`private-inbox:${profile.id}`, {
     config: { broadcast: { self: false } }
   });
@@ -31,11 +30,10 @@ export function privateInboxChannel(profile, onMessage) {
     if (payload.recipient_id !== profile.id) return;
     onMessage(payload);
   });
-  channel.subscribe();
-  return channel;
+  return subscribeChannel(channel);
 }
 
-export async function sendPrivateBroadcast(channel, profile, recipient, content) {
+export async function sendPrivateBroadcast(profile, recipient, content) {
   const conversationId = privateConversationId(profile.id, recipient.id);
   const message = {
     message_id: crypto.randomUUID(),
@@ -54,19 +52,19 @@ export async function sendPrivateBroadcast(channel, profile, recipient, content)
   };
 
   await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
-  const status = await channel.send({ type: 'broadcast', event: 'message', payload: message });
   const inboxChannel = supabase.channel(`private-inbox:${recipient.id}`);
-  await new Promise((resolve) => inboxChannel.subscribe((inboxStatus) => {
-    if (inboxStatus === 'SUBSCRIBED') resolve();
-  }));
-  await inboxChannel.send({ type: 'broadcast', event: 'message', payload: message });
-  await supabase.removeChannel(inboxChannel);
-  if (status !== 'ok') {
+  try {
+    await subscribeChannel(inboxChannel);
+    const status = await inboxChannel.send({ type: 'broadcast', event: 'message', payload: message });
+    if (status !== 'ok') throw new Error('Private message could not be sent.');
+    message.status = 'sent';
+    await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
+    return message;
+  } catch (error) {
     message.status = 'failed';
     await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
-    throw new Error('Private message could not be sent.');
+    throw error;
+  } finally {
+    await supabase.removeChannel(inboxChannel);
   }
-  message.status = 'sent';
-  await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
-  return message;
 }

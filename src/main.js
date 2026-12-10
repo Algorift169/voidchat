@@ -13,9 +13,13 @@ const app = document.querySelector('#app');
 let cleanup = null;
 let renderedUserId = null;
 let rendering = false;
+let pendingSession = undefined;
 
 async function renderSession(session) {
-  if (rendering) return;
+  if (rendering) {
+    pendingSession = session;
+    return;
+  }
   if (session && renderedUserId === session.user.id) return;
   rendering = true;
   if (!session) {
@@ -24,6 +28,11 @@ async function renderSession(session) {
     renderedUserId = null;
     app.replaceChildren(LandingPage({ onLogin: login, onRegister: register }));
     rendering = false;
+    if (pendingSession !== undefined) {
+      const next = pendingSession;
+      pendingSession = undefined;
+      await renderSession(next);
+    }
     return;
   }
 
@@ -43,6 +52,11 @@ async function renderSession(session) {
     if (message) message.textContent = error.message || 'Unable to load VoidChat.';
   } finally {
     rendering = false;
+    if (pendingSession !== undefined) {
+      const next = pendingSession;
+      pendingSession = undefined;
+      await renderSession(next);
+    }
   }
 }
 

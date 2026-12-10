@@ -1,11 +1,37 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, json } from '../_shared/cors.ts';
 
+const attempts = new Map<string, { count: number; resetAt: number }>();
+const WINDOW_MS = 10 * 60 * 1000;
+const MAX_SIGNUPS_PER_WINDOW = 5;
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  for (const [key, entry] of attempts.entries()) {
+    if (entry.resetAt <= now) attempts.delete(key);
+  }
+  const record = attempts.get(ip);
+  if (record && record.resetAt > now && record.count >= MAX_SIGNUPS_PER_WINDOW) {
+    return true;
+  }
+  if (!record || record.resetAt <= now) {
+    attempts.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+  } else {
+    record.count += 1;
+  }
+  return false;
+}
+
 Deno.serve(async (request) => {
   if (request.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders(request) });
   if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, request);
 
   try {
+    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+    if (isRateLimited(ip)) {
+      return json({ error: 'Too many signup attempts. Please try again later.' }, 429, request);
+    }
+
     const { username, password } = await request.json();
     if (typeof username !== 'string' || typeof password !== 'string') {
       return json({ error: 'Invalid request.' }, 400, request);
@@ -32,33 +58,20 @@ Deno.serve(async (request) => {
     if (existing) return json({ error: 'That username is already taken.' }, 409, request);
 
     const email = `${normalized}@users.voidchat.invalid`;
-    const { data: authPage } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-    const orphan = authPage?.users?.find((user) => user.email === email);
-    if (orphan) {
-      const { error: repairError } = await admin.from('profiles').insert({
-        id: orphan.id,
-        username: normalized,
-        username_normalized: normalized,
-        account_status: 'active',
-        role: 'member'
-      });
-      if (repairError && repairError.code !== '23505') {
-        return json({ error: 'Unable to create account.' }, 400, request);
-      }
-      const repairedLogin = await admin.auth.signInWithPassword({ email, password });
-      if (repairedLogin.error || !repairedLogin.data.session) {
-        return json({ error: 'That username is already taken.' }, 409, request);
-      }
-      return json({ session: repairedLogin.data.session, username: normalized }, 200, request);
-    }
-
     const { data, error } = await admin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
       user_metadata: { voidchat_username: normalized }
     });
-    if (error) return json({ error: 'Unable to create account.' }, 400, request);
+
+    if (error) {
+      const msg = error.message?.toLowerCase() || '';
+      if (msg.includes('already') || msg.includes('exists') || msg.includes('registered')) {
+        return json({ error: 'That username is already taken.' }, 409, request);
+      }
+      return json({ error: 'Unable to create account.' }, 400, request);
+    }
 
     const { error: profileError } = await admin.from('profiles').insert({
       id: data.user.id,

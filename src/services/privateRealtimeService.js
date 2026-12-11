@@ -46,6 +46,14 @@ export async function privateInboxChannel(profile, onMessage) {
   }, (payload) => {
     onMessage({ ...payload.new, _databaseEvent: payload.eventType });
   });
+  channel.on('postgres_changes', {
+    event: 'UPDATE',
+    schema: 'public',
+    table: 'private_messages',
+    filter: `recipient_id=eq.${profile.id}`
+  }, (payload) => {
+    onMessage({ ...payload.new, _databaseEvent: payload.eventType });
+  });
   return subscribeChannel(channel);
 }
 
@@ -58,6 +66,7 @@ export async function sendPrivateMessage(profile, recipient, content) {
     sender_username: profile.display_name || profile.username,
     sender_avatar_url: profile.avatar_url || null,
     recipient_username: recipient.display_name || recipient.username,
+    recipient_handle: recipient.username,
     recipient_avatar_url: recipient.avatar_url || null,
     content,
     created_at: new Date().toISOString(),
@@ -66,7 +75,7 @@ export async function sendPrivateMessage(profile, recipient, content) {
     read: true
   };
 
-  await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
+  await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.display_name || recipient.username, recipient_handle: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
   let data;
   try {
     const result = await supabase
@@ -83,7 +92,7 @@ export async function sendPrivateMessage(profile, recipient, content) {
     data = result.data;
   } catch (error) {
     message.status = 'failed';
-    await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
+    await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.display_name || recipient.username, recipient_handle: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
     throw error;
   }
   return cachePrivateDatabaseMessage({ ...data, sender: profile, recipient }, profile);

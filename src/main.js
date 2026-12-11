@@ -5,6 +5,7 @@ import './styles/profile.css';
 import './styles/private-notifications.css';
 import './styles/sections.css';
 import './styles/responsive.css';
+import './styles/design-system.css';
 import { LandingPage } from './pages/LandingPage.js';
 import { ChatPage } from './pages/ChatPage.js';
 import { register, login, logout, onAuthState, getSession, getProfile } from './services/authService.js';

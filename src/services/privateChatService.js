@@ -49,6 +49,7 @@ export async function savePrivateMessage(message) {
               conversation_id: message.conversation_id,
               recipient_id: message.recipient_id,
               recipient_username: message.recipient_username,
+              recipient_handle: message.recipient_handle,
               recipient_avatar_url: message.recipient_avatar_url || null,
               unread: 0
             };
@@ -58,6 +59,7 @@ export async function savePrivateMessage(message) {
               conversation.last_message = message.deleted ? 'Unsent message' : message.content;
               conversation.last_message_at = message.created_at;
               conversation.recipient_username = message.recipient_username || conversation.recipient_username;
+              conversation.recipient_handle = message.recipient_handle || conversation.recipient_handle;
               conversation.recipient_avatar_url = message.recipient_avatar_url ?? conversation.recipient_avatar_url ?? null;
             }
             if (!previousMessage && message.direction === 'incoming' && !message.read) {
@@ -87,8 +89,9 @@ export async function cachePrivateDatabaseMessage(row, profile) {
     message_id: row.message_id,
     conversation_id: privateConversationId(profile.id, peer.id),
     sender_id: row.sender_id,
-    recipient_id: peer.id,
+    recipient_id: row.recipient_id,
     recipient_username: peer.display_name || peer.username,
+    recipient_handle: peer.username,
     recipient_avatar_url: peer.avatar_url || null,
     content: row.content,
     created_at: row.created_at,

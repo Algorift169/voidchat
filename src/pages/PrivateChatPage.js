@@ -1,18 +1,27 @@
 import { getPrivateConversations, getPrivateMessages, deletePrivateConversation, markPrivateConversationRead, updatePrivateMessageStatus, updatePrivateMessage, deletePrivateMessage, privateConversationId, syncPrivateMessages } from '../services/privateChatService.js';
 import { conversationChannel, sendPrivateMessage } from '../services/privateRealtimeService.js';
 import { supabase } from '../lib/supabaseClient.js';
-import { formatMessageTime } from '../utils/formatDate.js';
+import { formatDay, formatMessageTime, formatRelativeTime } from '../utils/formatDate.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
+import { createMessageReactions } from '../components/MessageReactions.js';
+import { subscribeToMessageReactions } from '../services/messageReactionService.js';
+import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
 
-export async function PrivateChatPage({ profile, initialRecipient = null, onUnreadChange = null }) {
+export async function PrivateChatPage({ profile, initialRecipient = null, onUnreadChange = null, onlineUsers = [] }) {
   const root = document.createElement('section');
   root.className = 'private-chat-page';
-  root.innerHTML = `<aside class="private-conversation-list"><header><h1>Private Chat</h1></header><div class="private-conversations"></div></aside>`;
+  root.innerHTML = `<aside class="private-conversation-list"><header><h1>Private Chat</h1></header><label class="private-conversation-search"><input type="search" aria-label="Search conversations" placeholder="Search conversations" /></label><div class="private-conversations"></div></aside>`;
 
   let active = null;
   let channelSetup = null;
+  let reactionChannel = null;
   let renderActiveMessages = null;
+  let activeReactionControllers = new Map();
+  let conversationsCache = [];
+  let conversationFilter = '';
+  let onlineUserIds = new Set(onlineUsers.map((user) => user.id));
   const list = root.querySelector('.private-conversations');
+  const conversationSearch = root.querySelector('.private-conversation-search input');
 
   function showEmptyState() {
     if (root.querySelector('.private-empty')) return;
@@ -21,19 +30,46 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     empty.innerHTML = '<h2>Select a conversation</h2><p>Open someone from Universal Chat to start a direct message.</p>';
     root.appendChild(empty);
   }
+  conversationSearch.addEventListener('input', () => {
+    conversationFilter = conversationSearch.value;
+    refreshConversations();
+  });
+  const handlePresenceUpdate = (event) => {
+    onlineUserIds = new Set((event.detail.users || []).map((user) => user.id));
+    refreshConversations();
+    if (active) updateConversationPresence();
+  };
+  window.addEventListener('voidchat-presence-update', handlePresenceUpdate);
+
+  function updateConversationPresence() {
+    if (!active) return;
+    const online = onlineUserIds.has(active.recipient.id);
+    const status = root.querySelector('.private-chat-title .presence-indicator');
+    if (!status) return;
+    status.classList.toggle('is-online', online);
+    status.textContent = online ? 'Online' : 'Offline';
+  }
   showEmptyState();
 
   async function refreshConversations() {
-    const conversations = await getPrivateConversations();
-    const unreadTotal = conversations.reduce((total, conversation) => total + (conversation.unread || 0), 0);
+    conversationsCache = await getPrivateConversations();
+    const unreadTotal = conversationsCache.reduce((total, conversation) => total + (conversation.unread || 0), 0);
     onUnreadChange?.(unreadTotal);
-    if (!conversations.length) {
+    const normalizedFilter = conversationFilter.trim().toLocaleLowerCase();
+    const conversations = conversationsCache.filter((conversation) =>
+      `${conversation.recipient_username || ''} ${conversation.last_message || ''}`.toLocaleLowerCase().includes(normalizedFilter)
+    );
+    if (!conversationsCache.length) {
       list.innerHTML = '<div class="private-empty-list">No conversations yet</div>';
       return;
     }
+    if (!conversations.length) {
+      list.innerHTML = '<div class="private-empty-list">No matching conversations</div>';
+      return;
+    }
     list.innerHTML = conversations.map((conversation) => `
-      <div class="private-conversation" data-id="${escapeHtml(conversation.conversation_id)}">
-        <button class="private-open"><span class="private-avatar">${escapeHtml((conversation.recipient_username || '?').slice(0, 1).toUpperCase())}</span><span><strong>${escapeHtml(conversation.recipient_username || 'Unknown')}</strong><small>${escapeHtml(conversation.last_message || '')}</small></span>${conversation.unread ? `<b>${conversation.unread}</b>` : ''}</button>
+      <div class="private-conversation${active?.conversationId === conversation.conversation_id ? ' is-active' : ''}" data-id="${escapeHtml(conversation.conversation_id)}">
+        <button class="private-open" aria-current="${active?.conversationId === conversation.conversation_id ? 'true' : 'false'}"><span class="private-list-avatar${onlineUserIds.has(conversation.recipient_id) ? ' is-online' : ''}">${conversation.recipient_avatar_url ? `<img src="${escapeHtml(conversation.recipient_avatar_url)}" alt="" />` : escapeHtml((conversation.recipient_username || '?').slice(0, 1).toUpperCase())}</span><span><strong>${escapeHtml(conversation.recipient_username || 'Unknown')}</strong><small>@${escapeHtml(conversation.recipient_handle || conversation.recipient_username || 'unknown')}</small><span class="private-last-message">${escapeHtml(conversation.last_message || '')}</span></span>${conversation.unread ? `<b>${conversation.unread}</b>` : `<time>${escapeHtml(formatRelativeTime(conversation.last_message_at))}</time>`}</button>
         <button class="private-delete" title="Delete conversation" aria-label="Delete conversation">×</button>
       </div>`).join('');
 
@@ -44,6 +80,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       await deletePrivateConversation(item.dataset.id);
       if (active?.conversationId === item.dataset.id) {
         if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+        if (reactionChannel) await supabase.removeChannel(reactionChannel);
+        reactionChannel = null;
+        reactionChannel = null;
         channelSetup = null;
         root.querySelector('.private-chat-window')?.remove();
         active = null;
@@ -64,19 +103,22 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     await markPrivateConversationRead(conversation.conversation_id, conversation.recipient_id);
     await refreshConversations();
 
-    const recipient = { id: conversation.recipient_id, username: conversation.recipient_username, avatar_url: conversation.recipient_avatar_url };
+    const recipient = { id: conversation.recipient_id, username: conversation.recipient_username, handle: conversation.recipient_handle, avatar_url: conversation.recipient_avatar_url };
     active = { conversationId: conversation.conversation_id, recipient };
+    await refreshConversations();
 
     const windowElement = document.createElement('section');
     windowElement.className = 'private-chat-window';
-    windowElement.innerHTML = `<header><button class="private-back" type="button" aria-label="Back to conversations">←</button><div class="private-chat-title"><h1>${escapeHtml(recipient.username)}</h1><p>Synced across devices</p></div><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages"></div></div><form class="private-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Private message"></textarea><button type="submit">Send</button></form>`;
+    windowElement.innerHTML = `<header><button class="private-back" type="button" aria-label="Back to conversations">←</button><span class="private-header-avatar">${recipient.avatar_url ? `<img src="${escapeHtml(recipient.avatar_url)}" alt="" />` : escapeHtml((recipient.username || '?').slice(0, 1).toUpperCase())}</span><div class="private-chat-title"><h1>${escapeHtml(recipient.username)}</h1><p><span class="presence-indicator${onlineUserIds.has(recipient.id) ? ' is-online' : ''}">${onlineUserIds.has(recipient.id) ? 'Online' : 'Offline'}</span><small>@${escapeHtml(recipient.handle || recipient.username)}</small></p></div><label class="private-message-search" hidden><input type="search" aria-label="Search this conversation" placeholder="Search messages" /></label><button class="private-search-toggle" type="button" aria-label="Search conversation" title="Search conversation">⌕</button><button class="private-chat-menu" aria-label="Chat menu">⋯</button></header><div class="private-message-scroll"><div class="private-messages" aria-live="polite"></div></div><form class="private-composer"><button class="emoji-trigger" type="button" aria-label="Insert emoji" aria-expanded="false" title="Insert emoji">☺</button><textarea name="content" maxlength="2000" rows="1" placeholder="Message ${escapeHtml(recipient.username)}" aria-label="Message"></textarea><button type="submit" disabled>Send</button></form>`;
     root.querySelector('.private-empty')?.remove();
     root.classList.add('has-active-chat');
     root.appendChild(windowElement);
 
     windowElement.querySelector('.private-back').addEventListener('click', async () => {
       if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+      if (reactionChannel) await supabase.removeChannel(reactionChannel);
       channelSetup = null;
+      reactionChannel = null;
       renderActiveMessages = null;
       windowElement.remove();
       active = null;
@@ -87,16 +129,56 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     const messagesEl = windowElement.querySelector('.private-messages');
     const scroll = windowElement.querySelector('.private-message-scroll');
     const form = windowElement.querySelector('.private-composer');
+    attachComposerEmojiPicker(form.querySelector('.emoji-trigger'), form.content);
 
+    const messageSearch = windowElement.querySelector('.private-message-search');
+    const messageSearchInput = messageSearch.querySelector('input');
     async function renderMessages() {
-      const messages = await getPrivateMessages(conversation.conversationId || conversation.conversation_id);
-      messagesEl.innerHTML = messages.map((message) => `<article class="private-message ${message.direction}" data-message-id="${escapeHtml(message.message_id)}"><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time>${message.direction === 'outgoing' && !message.deleted ? '<button class="private-message-menu" aria-label="Message actions">⋯</button>' : ''}</article>`).join('');
+      const previousBottomGap = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
+      const query = messageSearchInput.value.trim().toLocaleLowerCase();
+      const messages = (await getPrivateMessages(conversation.conversation_id))
+        .filter((message) => !query || message.content.toLocaleLowerCase().includes(query));
+      const fragment = document.createDocumentFragment();
+      const reactionControllers = new Map();
+      let previousDay = '';
+      let previousMessage = null;
+      for (const message of messages) {
+        const day = formatDay(message.created_at);
+        if (day !== previousDay) {
+          const separator = document.createElement('div');
+          separator.className = 'private-date-separator';
+          separator.textContent = dayLabel(message.created_at);
+          fragment.append(separator);
+          previousDay = day;
+        }
+        const grouped = previousMessage?.direction === message.direction
+          && (new Date(message.created_at) - new Date(previousMessage.created_at)) < 300_000;
+        const article = document.createElement('article');
+        article.className = `private-message ${message.direction}${grouped ? ' is-grouped' : ''}`;
+        article.dataset.messageId = message.message_id;
+        article.innerHTML = `<p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time>${message.direction === 'outgoing' && !message.deleted ? '<button class="private-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+        if (!message.deleted) {
+          const reactions = createMessageReactions({
+            type: 'private',
+            message,
+            profile,
+            onError: (error) => window.alert(error.message || 'Unable to update reaction.')
+          });
+          reactionControllers.set(message.message_id, reactions);
+          article.append(reactions.element);
+          reactions.refresh().catch((error) => window.alert(error.message || 'Unable to load private message reactions.'));
+        }
+        fragment.append(article);
+        previousMessage = message;
+      }
+      messagesEl.replaceChildren(fragment);
+      activeReactionControllers = reactionControllers;
+      if (previousBottomGap < 120) scroll.scrollTop = scroll.scrollHeight;
       messagesEl.querySelectorAll('.private-message-menu').forEach((button) => {
         const article = button.closest('.private-message');
         const message = messages.find((item) => item.message_id === article.dataset.messageId);
         button.addEventListener('click', (event) => openPrivateMessageMenu(message, event.currentTarget));
       });
-      scroll.scrollTop = scroll.scrollHeight;
     }
     renderActiveMessages = renderMessages;
 
@@ -104,12 +186,30 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       document.querySelector('.chat-context-menu')?.remove();
       const menu = document.createElement('div');
       menu.className = 'chat-context-menu';
-      menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
+      menu.innerHTML = '<button data-action="copy">Copy text</button><button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
       positionFloatingMenu(menu, trigger);
+      menu.querySelector('[data-action="copy"]').addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(message.content);
+          menu.remove();
+        } catch (error) {
+          window.alert(error.message || 'Unable to copy message.');
+        }
+      });
       menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
         const edited = prompt('Edit private message', message.content);
         if (edited?.trim()) await updatePrivateMessage(message.message_id, { content: edited.trim() });
         await renderMessages();
+        const searchToggle = windowElement.querySelector('.private-search-toggle');
+        searchToggle.addEventListener('click', () => {
+          messageSearch.hidden = !messageSearch.hidden;
+          if (!messageSearch.hidden) messageSearchInput.focus();
+          else {
+            messageSearchInput.value = '';
+            renderMessages();
+          }
+        });
+        messageSearchInput.addEventListener('input', renderMessages);
         menu.remove();
       });
       menu.querySelector('[data-action="unsend"]').addEventListener('click', async () => {
@@ -137,7 +237,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       menu.querySelector('[data-action="delete"]').addEventListener('click', async () => {
         if (confirm('Delete this private chat locally?')) {
           if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+          if (reactionChannel) await supabase.removeChannel(reactionChannel);
           channelSetup = null;
+          reactionChannel = null;
           await deletePrivateConversation(conversation.conversation_id);
           windowElement.remove();
           active = null;
@@ -154,7 +256,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
         message_id: payload.message_id,
         conversation_id: privateConversationId(profile.id, payload.sender_id),
         sender_id: payload.sender_id,
-        recipient_id: payload.sender_id,
+        recipient_id: payload.recipient_id,
         recipient_username: payload.sender_username || 'Unknown',
         recipient_avatar_url: payload.sender_avatar_url || null,
         content: payload.content,
@@ -176,10 +278,14 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       await updatePrivateMessageStatus(payload.message_id, 'delivered');
       await renderMessages();
     });
+    reactionChannel = await subscribeToMessageReactions('private', profile, async (messageId) => {
+      await activeReactionControllers.get(messageId)?.refresh();
+    });
 
     form.content.addEventListener('input', () => {
       form.content.style.height = 'auto';
       form.content.style.height = `${Math.min(form.content.scrollHeight, 120)}px`;
+      form.querySelector('button[type="submit"]').disabled = !form.content.value.trim();
     });
 
     form.content.addEventListener('keydown', (event) => {
@@ -193,6 +299,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       event.preventDefault();
       const content = form.content.value.trim();
       if (!content) return;
+      const sendButton = form.querySelector('button[type="submit"]');
+      sendButton.disabled = true;
+      sendButton.textContent = 'Sending…';
       try {
         await sendPrivateMessage(profile, recipient, content);
         form.reset();
@@ -201,6 +310,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
         await refreshConversations();
       } catch (error) {
         window.alert(error.message || 'Unable to send private message.');
+      } finally {
+        sendButton.textContent = 'Send';
+        sendButton.disabled = !form.content.value.trim();
       }
     });
   }
@@ -227,7 +339,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
   root.cleanup = async () => {
     window.removeEventListener('voidchat-private-message', handleIncomingPrivateMessage);
     window.removeEventListener('voidchat-private-sync', handlePrivateSync);
+    window.removeEventListener('voidchat-presence-update', handlePresenceUpdate);
     if (channelSetup) await supabase.removeChannel(channelSetup.channel);
+    if (reactionChannel) await supabase.removeChannel(reactionChannel);
   };
   await refreshConversations();
   if (initialRecipient) {
@@ -235,12 +349,23 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       conversation_id: privateConversationId(profile.id, initialRecipient.id),
       recipient_id: initialRecipient.id,
       recipient_username: initialRecipient.display_name || initialRecipient.username,
+      recipient_handle: initialRecipient.username,
       recipient_avatar_url: initialRecipient.avatar_url || null,
       last_message: '',
       unread: 0
     });
   }
   return root;
+}
+
+function dayLabel(value) {
+  const date = new Date(value);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return formatDay(value);
 }
 
 function escapeHtml(value) {

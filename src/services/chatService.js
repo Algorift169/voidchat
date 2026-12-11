@@ -37,7 +37,7 @@ export function subscribeToMessages(roomId, onMessage) {
   return supabase
     .channel(`room:${roomId}:${mountId}`)
     .on('postgres_changes', {
-      event: 'INSERT',
+      event: '*',
       schema: 'public',
       table: 'messages',
       filter: `room_id=eq.${roomId}`

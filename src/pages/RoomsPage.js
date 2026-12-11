@@ -3,6 +3,10 @@ import { getRoomMessages, syncRoomMessages, saveRoomMessage, deleteRoomMessages,
 import { roomBroadcastChannel, sendRoomBroadcast } from '../services/roomRealtimeService.js';
 import { formatMessageTime } from '../utils/formatDate.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
+import { createMessageReactions } from '../components/MessageReactions.js';
+import { subscribeToMessageReactions } from '../services/messageReactionService.js';
+import { supabase } from '../lib/supabaseClient.js';
+import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
 
 export async function RoomsPage({ profile, unreadCounts = {} }) {
   let latestUnreadCounts = { ...unreadCounts };
@@ -141,13 +145,16 @@ async function RoomChatPage({ profile, room }) {
     <header class="room-chat-header"><button class="room-back" aria-label="Back">←</button><button class="room-info-button"><div class="room-header-avatar">${room.room_avatar_url ? `<img src="${escapeHtml(room.room_avatar_url)}" alt="" />` : '#'}</div><div><h1>${escapeHtml(room.room_name)}</h1><p>${members.length} member${members.length === 1 ? '' : 's'}</p></div></button><button class="room-chat-menu" aria-label="Room menu">⋯</button></header>
     <p class="room-chat-status" role="status">${escapeHtml(loadError)}</p>
     <div class="room-message-scroll"><div class="room-messages"></div></div>
-    <form class="room-composer"><textarea name="content" maxlength="2000" rows="1" placeholder="Message room"></textarea><button type="submit">Send</button></form>`;
+    <form class="room-composer"><button class="emoji-trigger" type="button" aria-label="Insert emoji" aria-expanded="false" title="Insert emoji">☺</button><textarea name="content" maxlength="2000" rows="1" placeholder="Message room"></textarea><button type="submit">Send</button></form>`;
 
   const messagesEl = root.querySelector('.room-messages');
   const scroll = root.querySelector('.room-message-scroll');
   const form = root.querySelector('.room-composer');
+  attachComposerEmojiPicker(form.querySelector('.emoji-trigger'), form.content);
   const statusMessage = root.querySelector('.room-chat-status');
   const ids = new Set();
+  let reactionControllers = new Map();
+  let reactionChannel = null;
 
   function renderMessage(message) {
     const id = message.message_id || message.id;
@@ -156,6 +163,17 @@ async function RoomChatPage({ profile, room }) {
     const article = document.createElement('article');
     article.className = `room-message${message.sender_id === profile.id ? ' own' : ''}`;
     article.innerHTML = `${message.type === 'notice' ? `<p class="room-notice">${escapeHtml(message.content)}</p>` : `<strong>${escapeHtml(message.sender_username || message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)}</time>`}${message.sender_id === profile.id && message.type !== 'notice' ? '<button class="room-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+    if (message.type !== 'notice' && !message.deleted) {
+      const reactions = createMessageReactions({
+        type: 'room',
+        message,
+        profile,
+        onError: (error) => { statusMessage.textContent = error.message || 'Unable to update reaction.'; }
+      });
+      reactionControllers.set(id, reactions);
+      article.append(reactions.element);
+      reactions.refresh().catch((error) => { statusMessage.textContent = error.message || 'Unable to load room message reactions.'; });
+    }
     article.querySelector('.room-message-menu')?.addEventListener('click', (event) => openRoomMessageMenu(message, event.currentTarget));
     messagesEl.appendChild(article);
   }
@@ -178,8 +196,16 @@ async function RoomChatPage({ profile, room }) {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
-    menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
+    menu.innerHTML = '<button data-action="copy">Copy text</button><button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
     positionFloatingMenu(menu, trigger);
+    menu.querySelector('[data-action="copy"]').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(message.content);
+        menu.remove();
+      } catch (error) {
+        statusMessage.textContent = error.message || 'Unable to copy message.';
+      }
+    });
     menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
       const edited = prompt('Edit message', message.content);
       if (edited?.trim()) {
@@ -201,6 +227,7 @@ async function RoomChatPage({ profile, room }) {
   async function refreshLocalMessages() {
     messagesEl.innerHTML = '';
     ids.clear();
+    reactionControllers = new Map();
     (await getRoomMessages(room.id)).forEach(renderMessage);
     scroll.scrollTop = scroll.scrollHeight;
   }
@@ -209,6 +236,12 @@ async function RoomChatPage({ profile, room }) {
   const { ready } = realtimeConnection;
   ready.catch((error) => {
     statusMessage.textContent = error.message || 'Realtime connection failed.';
+  });
+  subscribeToMessageReactions('room', profile, async (messageId) => {
+    await reactionControllers.get(messageId)?.refresh();
+  }, room.id).then((channel) => { reactionChannel = channel; }).catch((error) => {
+    console.error('Unable to subscribe to room message reactions.', error);
+    statusMessage.textContent = error.message || 'Unable to load reaction updates.';
   });
   const handleRoomMessage = (event) => {
     if (event.detail.roomId === room.id) {
@@ -248,6 +281,7 @@ async function RoomChatPage({ profile, room }) {
   async function returnToRooms() {
     window.removeEventListener('voidchat-room-message', handleRoomMessage);
     await realtimeConnection.release();
+    if (reactionChannel) await supabase.removeChannel(reactionChannel);
     const roomsPage = await RoomsPage({ profile });
     root.dispatchEvent(new CustomEvent('voidchat-room-back', { bubbles: true, detail: { page: roomsPage, cleanup: roomsPage.cleanup || null } }));
     root.replaceWith(roomsPage);
@@ -306,6 +340,7 @@ async function RoomChatPage({ profile, room }) {
   root.cleanup = async () => {
     window.removeEventListener('voidchat-room-message', handleRoomMessage);
     await realtimeConnection.release();
+    if (reactionChannel) await supabase.removeChannel(reactionChannel);
   };
   return root;
 }

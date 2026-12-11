@@ -14,6 +14,9 @@ import { roomBroadcastChannel } from '../services/roomRealtimeService.js';
 import { saveRoomMessage } from '../services/roomChatStorageService.js';
 import { positionFloatingMenu } from '../utils/floatingMenu.js';
 import { showChatToast } from '../utils/toast.js';
+import { createMessageReactions } from '../components/MessageReactions.js';
+import { subscribeToMessageReactions } from '../services/messageReactionService.js';
+import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -26,17 +29,18 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
 
   const root = document.createElement('main');
   root.className = 'chat-shell';
+  if (localStorage.getItem('voidchat-sidebar-collapsed') === 'true') root.classList.add('sidebar-collapsed');
   root.innerHTML = `
     <aside class="sidebar">
-      <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
-      <nav class="communication-nav"><button class="section-nav active" data-section="universal"><span class="room-icon">#</span><span>Universal Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="private"><span class="room-icon">@</span><span>Private Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="rooms"><span class="room-icon">◫</span><span>Rooms</span><b class="nav-unread-badge" hidden>0</b></button></nav>
+      <div class="sidebar-brand-row"><div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div><button class="sidebar-toggle" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button></div>
+      <nav class="communication-nav"><button class="section-nav active" data-section="universal" aria-current="page"><span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 16h14M9 4 7 20m10-16-2 16"/></svg></span><span>Universal Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="private"><span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.4-.8L4 20l1.8-4.1A7.5 7.5 0 1 1 20 11.5Z"/></svg></span><span>Private Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="rooms"><span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></svg></span><span>Rooms</span><b class="nav-unread-badge" hidden>0</b></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>
     </aside>
     <section class="chat-area">
       <header class="chat-header"><div><h1>${displayRoom.name}</h1><p>${displayRoom.description}</p></div><button class="header-count" type="button" aria-label="View online users"><span></span><strong>0 online</strong></button><button class="universal-chat-menu" aria-label="Chat menu">⋯</button></header>
       <div class="message-scroll" aria-live="polite"><button class="load-more" hidden>Load older messages</button><div class="messages"></div></div>
-      <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="${hasGlobalRoom ? 'Message Global Chat' : 'Global Chat is unavailable — use Private Chat or Rooms'}" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Message"></textarea><div class="composer-meta"><span class="char-count">0 / 2000</span><button class="send-button" type="submit" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Send message">Send</button></div></form>
+      <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="${hasGlobalRoom ? 'Message Global Chat' : 'Global Chat is unavailable — use Private Chat or Rooms'}" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Message"></textarea><div class="composer-meta"><button class="emoji-trigger" type="button" aria-label="Insert emoji" aria-expanded="false" title="Insert emoji">☺</button><span class="char-count">0 / 2000</span><button class="send-button" type="submit" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Send message">Send</button></div></form>
     </section>`;
 
   const scroll = root.querySelector('.message-scroll');
@@ -46,7 +50,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   const textarea = form.content;
   const charCount = root.querySelector('.char-count');
   const sendButton = root.querySelector('.send-button');
+  attachComposerEmojiPicker(root.querySelector('.emoji-trigger'), textarea);
   const ids = new Set();
+  const universalReactionControllers = new Map();
+  let universalReactionChannel = null;
   let oldestCreatedAt = null;
 
   function renderMessage(message, prepend = false) {
@@ -63,6 +70,17 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
       </div>
       ${message.sender_id !== profile.id && !message.is_deleted ? `<button class="report-button" title="Report message" aria-label="Report message">Report</button>` : ''}${message.sender_id === profile.id && !message.is_deleted ? '<button class="universal-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+    if (!message.is_deleted) {
+      const reactions = createMessageReactions({
+        type: 'universal',
+        message: { ...message, message_id: message.id },
+        profile,
+        onError: (error) => showChatToast({ title: 'Reaction failed', body: error.message || 'Unable to update reaction.', badge: '!' })
+      });
+      universalReactionControllers.set(message.id, reactions);
+      article.querySelector('.message-body').append(reactions.element);
+      reactions.refresh().catch((error) => showChatToast({ title: 'Reactions unavailable', body: error.message || 'Unable to load message reactions.', badge: '!' }));
+    }
     article.querySelector('.report-button')?.addEventListener('click', async () => {
       const reason = window.prompt('Why are you reporting this message?');
       if (!reason?.trim()) return;
@@ -147,8 +165,16 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
-    menu.innerHTML = '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>';
+    menu.innerHTML = '<button data-action="copy">Copy text</button><button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>';
     positionFloatingMenu(menu, trigger);
+    menu.querySelector('[data-action="copy"]').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(message.content);
+        menu.remove();
+      } catch (error) {
+        window.alert(error.message || 'Unable to copy message.');
+      }
+    });
     menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
       const content = prompt('Edit message', message.content);
       if (content?.trim()) {
@@ -245,8 +271,18 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     document.body.appendChild(backdrop);
   });
   root.querySelectorAll('.section-nav').forEach((button) => button.classList.toggle('active', button.dataset.section === 'universal'));
+  root.querySelector('.sidebar-toggle').addEventListener('click', (event) => {
+    const collapsed = root.classList.toggle('sidebar-collapsed');
+    localStorage.setItem('voidchat-sidebar-collapsed', String(collapsed));
+    event.currentTarget.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    event.currentTarget.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  });
   root.querySelectorAll('.section-nav').forEach((button) => button.addEventListener('click', async () => {
     root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item === button));
+    root.querySelectorAll('.section-nav').forEach((item) => {
+      if (item === button) item.setAttribute('aria-current', 'page');
+      else item.removeAttribute('aria-current');
+    });
     if (activeSectionCleanup) await activeSectionCleanup();
     activeSectionCleanup = null;
     activeSection = button.dataset.section;
@@ -266,7 +302,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       activeSectionCleanup = rooms.cleanup || null;
       return;
     }
-    const privatePage = await PrivateChatPage({ profile, onUnreadChange: updatePrivateUnreadBadge });
+    const privatePage = await PrivateChatPage({ profile, onUnreadChange: updatePrivateUnreadBadge, onlineUsers: latestOnlineUsers });
     activeContent.replaceWith(privatePage);
     activeContent = privatePage;
     activeSectionCleanup = privatePage.cleanup || null;
@@ -311,9 +347,14 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     });
     menu.querySelector('[data-action="direct"]').addEventListener('click', async () => {
       menu.remove();
+      activeSection = 'private';
       root.querySelectorAll('.section-nav').forEach((item) => item.classList.toggle('active', item.dataset.section === 'private'));
+      root.querySelectorAll('.section-nav').forEach((item) => {
+        if (item.dataset.section === 'private') item.setAttribute('aria-current', 'page');
+        else item.removeAttribute('aria-current');
+      });
       if (activeSectionCleanup) await activeSectionCleanup();
-      const privatePage = await PrivateChatPage({ profile, initialRecipient: user, onUnreadChange: updatePrivateUnreadBadge });
+      const privatePage = await PrivateChatPage({ profile, initialRecipient: user, onUnreadChange: updatePrivateUnreadBadge, onlineUsers: latestOnlineUsers });
       activeContent.replaceWith(privatePage);
       activeContent = privatePage;
       activeSectionCleanup = privatePage.cleanup || null;
@@ -333,14 +374,24 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   };
   document.addEventListener('click', handleDocumentClick);
   await initialLoad();
+  subscribeToMessageReactions('universal', profile, async (messageId) => {
+    await universalReactionControllers.get(messageId)?.refresh();
+  }).then((channel) => { universalReactionChannel = channel; }).catch((error) => {
+    console.error('Unable to subscribe to Universal Chat reactions.', error);
+  });
 
   const realtime = hasGlobalRoom
     ? subscribeToMessages(room.id, async (payload) => {
+        if (!payload.new?.id) return;
         const { data } = await supabase.from('chat_history').select('*').eq('id', payload.new.id).maybeSingle();
         if (data) {
+          if (payload.eventType === 'UPDATE') {
+            messagesEl.querySelector(`[data-id="${CSS.escape(data.id)}"]`)?.remove();
+            ids.delete(data.id);
+          }
           renderMessage(data);
-          scroll.scrollTop = scroll.scrollHeight;
-          if (data.sender_id !== profile.id && (activeSection !== 'universal' || document.hidden)) {
+          if (payload.eventType === 'INSERT') scroll.scrollTop = scroll.scrollHeight;
+          if (payload.eventType === 'INSERT' && data.sender_id !== profile.id && (activeSection !== 'universal' || document.hidden)) {
             universalUnread += 1;
             updateDocumentTitle();
             showChatToast({
@@ -392,8 +443,9 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         message_id: payload.message_id,
         conversation_id: privateConversationId(profile.id, payload.sender_id),
         sender_id: payload.sender_id,
-        recipient_id: payload.sender_id,
+        recipient_id: payload.recipient_id,
         recipient_username: payload.sender_username || 'Unknown',
+        recipient_handle: payload.sender_username || 'unknown',
         recipient_avatar_url: payload.sender_avatar_url || null,
         content: payload.content,
         created_at: payload.created_at,
@@ -473,6 +525,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   const presence = createPresence(displayRoom.id || 'global', profile, (users) => {
     const unique = [...new Map(users.map((user) => [user.id, user])).values()];
     latestOnlineUsers = unique;
+    window.dispatchEvent(new CustomEvent('voidchat-presence-update', { detail: { users: unique } }));
     root.querySelector('.online-count').textContent = unique.length;
     root.querySelector('.header-count strong').textContent = `${unique.length} online`;
     root.querySelector('.online-users').innerHTML = unique.map((user) =>
@@ -501,6 +554,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     if (activeSectionCleanup) await activeSectionCleanup();
     await supabase.removeChannel(privateInbox);
     if (realtime) await supabase.removeChannel(realtime);
+    if (universalReactionChannel) await supabase.removeChannel(universalReactionChannel);
     await supabase.removeChannel(presence);
   };
 

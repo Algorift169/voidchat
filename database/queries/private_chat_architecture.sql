@@ -1,5 +1,6 @@
 -- Private and room messages persist in public.private_messages and public.room_messages.
 -- Migration 21 creates both tables, participant/member RLS, indexes, read receipts,
 -- and Supabase Realtime publication entries. Apply it after migrations 09 through 20.
+-- Migration 22 adds persistent reactions with message-specific access control.
 -- IndexedDB is a local cache; per-device deletions are intentionally not synced.
 -- Messages are readable by PostgreSQL administrators and are not end-to-end encrypted.

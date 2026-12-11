@@ -82,6 +82,8 @@ See [database/README.md](database/README.md) for execution order, RLS, views, in
 - **Universal Chat:** public persistent messages, profile popup, realtime, presence, and server-side three-day retention.
 - **Private Chat:** messages persist in PostgreSQL and synchronize to a local IndexedDB cache, with Realtime updates and read receipts. Messages are not end-to-end encrypted.
 - **Rooms:** room metadata, Room IDs, membership, and messages persist in PostgreSQL; room members receive Realtime updates, with IndexedDB used as a local cache. Unique cryptographic Room IDs, membership RLS, create/join modals, and room information/copy controls remain in Supabase.
+- Reactions are stored in PostgreSQL and scoped by message type. Apply `database/migrations/22_persistent_message_reactions.sql` before deploying a client build that uses them.
+- Message attachments are not yet supported; the existing storage buckets are only for profile and room avatars.
 
 ## Manual test checklist
 

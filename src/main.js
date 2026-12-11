@@ -9,8 +9,10 @@ import './styles/design-system.css';
 import { LandingPage } from './pages/LandingPage.js';
 import { ChatPage } from './pages/ChatPage.js';
 import { register, login, logout, onAuthState, getSession, getProfile } from './services/authService.js';
+import { initializeTheme } from './services/themeService.js';
 
 const app = document.querySelector('#app');
+initializeTheme();
 let cleanup = null;
 let renderedUserId = null;
 let rendering = false;

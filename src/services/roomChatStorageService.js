@@ -51,7 +51,7 @@ export async function syncRoomMessages(roomId) {
   while (true) {
     const { data, error } = await supabase
       .from('room_messages')
-      .select('message_id, room_id, sender_id, content, created_at, edited_at, is_deleted, sender:profiles!room_messages_sender_id_fkey(username, display_name)')
+      .select('message_id, room_id, sender_id, content, created_at, edited_at, is_deleted, reply_to_message_id, sender:profiles!room_messages_sender_id_fkey(username, display_name)')
       .eq('room_id', roomId)
       .order('created_at', { ascending: true })
       .order('message_id', { ascending: true })

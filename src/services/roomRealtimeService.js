@@ -56,16 +56,17 @@ export function roomBroadcastChannel(profile, roomId, onMessage) {
   };
 }
 
-export async function sendRoomBroadcast(profile, roomId, content) {
+export async function sendRoomBroadcast(profile, roomId, content, replyToMessageId = null) {
   const { data, error } = await supabase
     .from('room_messages')
     .insert({
       message_id: crypto.randomUUID(),
       room_id: roomId,
       sender_id: profile.id,
-      content
+      content,
+      reply_to_message_id: replyToMessageId
     })
-    .select('message_id, room_id, sender_id, content, created_at, edited_at, is_deleted, sender:profiles!room_messages_sender_id_fkey(username, display_name)')
+    .select('message_id, room_id, sender_id, content, created_at, edited_at, is_deleted, reply_to_message_id, sender:profiles!room_messages_sender_id_fkey(username, display_name)')
     .single();
   if (error) throw error;
   const message = normalizeRoomMessage({

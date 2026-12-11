@@ -23,11 +23,22 @@ export async function loadMessages(roomId, before) {
   return (data || []).reverse();
 }
 
-export async function sendMessage(roomId, content) {
+export async function sendMessage(roomId, content, replyToMessageId = null) {
   const { data, error } = await supabase.rpc('send_message', {
     p_room_id: roomId,
-    p_content: content
+    p_content: content,
+    p_reply_to_message_id: replyToMessageId
   });
+  if (error) throw error;
+  return data;
+}
+
+export async function loadMessageById(messageId) {
+  const { data, error } = await supabase
+    .from('chat_history')
+    .select('*')
+    .eq('id', messageId)
+    .maybeSingle();
   if (error) throw error;
   return data;
 }

@@ -7,6 +7,7 @@ import { createMessageReactions } from '../components/MessageReactions.js';
 import { subscribeToMessageReactions } from '../services/messageReactionService.js';
 import { supabase } from '../lib/supabaseClient.js';
 import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
+import { createMessageReplyQuote, createReplyComposer, replyContent } from '../components/MessageReplies.js';
 
 export async function RoomsPage({ profile, unreadCounts = {} }) {
   let latestUnreadCounts = { ...unreadCounts };
@@ -150,11 +151,13 @@ async function RoomChatPage({ profile, room }) {
   const messagesEl = root.querySelector('.room-messages');
   const scroll = root.querySelector('.room-message-scroll');
   const form = root.querySelector('.room-composer');
+  const replyComposer = createReplyComposer(form);
   attachComposerEmojiPicker(form.querySelector('.emoji-trigger'), form.content);
   const statusMessage = root.querySelector('.room-chat-status');
   const ids = new Set();
   let reactionControllers = new Map();
   let reactionChannel = null;
+  let messageCache = new Map();
 
   function renderMessage(message) {
     const id = message.message_id || message.id;
@@ -162,7 +165,18 @@ async function RoomChatPage({ profile, room }) {
     ids.add(id);
     const article = document.createElement('article');
     article.className = `room-message${message.sender_id === profile.id ? ' own' : ''}`;
-    article.innerHTML = `${message.type === 'notice' ? `<p class="room-notice">${escapeHtml(message.content)}</p>` : `<strong>${escapeHtml(message.sender_username || message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)}</time>`}${message.sender_id === profile.id && message.type !== 'notice' ? '<button class="room-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+    article.dataset.messageId = id;
+    article.innerHTML = `${message.type === 'notice' ? `<p class="room-notice">${escapeHtml(message.content)}</p>` : `<div class="room-message-reply-slot"></div><strong>${escapeHtml(message.sender_username || message.display_name || message.username || 'Unknown')}</strong><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)}</time><button class="room-message-menu" aria-label="Message actions">⋯</button>`}`;
+    if (message.type !== 'notice' && message.reply_to_message_id) {
+      const parent = messageCache.get(message.reply_to_message_id);
+      article.querySelector('.room-message-reply-slot').append(createMessageReplyQuote({
+        messageId: message.reply_to_message_id,
+        authorName: parent?.sender_username || parent?.display_name || parent?.username,
+        content: parent ? replyContent(parent) : '',
+        unavailable: !parent,
+        onClick: () => jumpToMessage(message.reply_to_message_id)
+      }));
+    }
     if (message.type !== 'notice' && !message.deleted) {
       const reactions = createMessageReactions({
         type: 'room',
@@ -189,6 +203,7 @@ async function RoomChatPage({ profile, room }) {
   } catch (error) {
     statusMessage.textContent = error.message || 'Unable to load local room history.';
   }
+  messageCache = new Map(history.map((message) => [message.message_id || message.id, message]));
   history.forEach(renderMessage);
   scroll.scrollTop = scroll.scrollHeight;
 
@@ -196,8 +211,13 @@ async function RoomChatPage({ profile, room }) {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
-    menu.innerHTML = '<button data-action="copy">Copy text</button><button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
+    menu.innerHTML = `<button data-action="reply">Reply</button><button data-action="copy">Copy text</button>${message.sender_id === profile.id && !message.deleted ? '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>' : ''}<button data-action="delete">Delete locally</button>`;
     positionFloatingMenu(menu, trigger);
+    menu.querySelector('[data-action="reply"]').addEventListener('click', () => {
+      replyComposer.set(message, message.sender_username || message.display_name || message.username || 'Unknown');
+      form.content.focus();
+      menu.remove();
+    });
     menu.querySelector('[data-action="copy"]').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(message.content);
@@ -206,7 +226,7 @@ async function RoomChatPage({ profile, room }) {
         statusMessage.textContent = error.message || 'Unable to copy message.';
       }
     });
-    menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
+    menu.querySelector('[data-action="edit"]')?.addEventListener('click', async () => {
       const edited = prompt('Edit message', message.content);
       if (edited?.trim()) {
         await updateRoomMessage(message.message_id, { content:edited.trim() });
@@ -214,22 +234,35 @@ async function RoomChatPage({ profile, room }) {
       }
       menu.remove();
     });
-    menu.querySelectorAll('[data-action="unsend"], [data-action="delete"]').forEach((button) => button.addEventListener('click', async () => {
-      if (button.dataset.action === 'delete' && !confirm('Delete this message locally?')) return;
-      if (button.dataset.action === 'unsend' && !confirm('Unsend this message?')) return;
-      if (button.dataset.action === 'unsend') await updateRoomMessage(message.message_id, { deleted:true, content:'' });
-      else await deleteRoomMessage(message.message_id);
+    menu.querySelector('[data-action="unsend"]')?.addEventListener('click', async () => {
+      if (!confirm('Unsend this message?')) return;
+      await updateRoomMessage(message.message_id, { deleted:true, content:'' });
       await refreshLocalMessages();
       menu.remove();
-    }));
+    });
+    menu.querySelector('[data-action="delete"]').addEventListener('click', async () => {
+      if (!confirm('Delete this message locally?')) return;
+      await deleteRoomMessage(message.message_id);
+      await refreshLocalMessages();
+      menu.remove();
+    });
   }
 
   async function refreshLocalMessages() {
     messagesEl.innerHTML = '';
     ids.clear();
     reactionControllers = new Map();
-    (await getRoomMessages(room.id)).forEach(renderMessage);
+    const messages = await getRoomMessages(room.id);
+    messageCache = new Map(messages.map((message) => [message.message_id || message.id, message]));
+    messages.forEach(renderMessage);
     scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function jumpToMessage(messageId) {
+    const target = messagesEl.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target?.classList.add('message-highlight');
+    window.setTimeout(() => target?.classList.remove('message-highlight'), 1400);
   }
 
   const realtimeConnection = roomBroadcastChannel(profile, room.id, async () => {});
@@ -268,8 +301,9 @@ async function RoomChatPage({ profile, room }) {
     if (!content) return;
     try {
       await ready;
-      await sendRoomBroadcast(profile, room.id, content);
+      await sendRoomBroadcast(profile, room.id, content, replyComposer.messageId);
       form.reset();
+      replyComposer.clear();
       form.content.style.height = 'auto';
       statusMessage.textContent = '';
       await getRoomMessages(room.id).then((messages) => messages.forEach(renderMessage));

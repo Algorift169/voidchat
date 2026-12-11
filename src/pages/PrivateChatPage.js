@@ -6,6 +6,7 @@ import { positionFloatingMenu } from '../utils/floatingMenu.js';
 import { createMessageReactions } from '../components/MessageReactions.js';
 import { subscribeToMessageReactions } from '../services/messageReactionService.js';
 import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
+import { createMessageReplyQuote, createReplyComposer, replyContent } from '../components/MessageReplies.js';
 
 export async function PrivateChatPage({ profile, initialRecipient = null, onUnreadChange = null, onlineUsers = [] }) {
   const root = document.createElement('section');
@@ -129,6 +130,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     const messagesEl = windowElement.querySelector('.private-messages');
     const scroll = windowElement.querySelector('.private-message-scroll');
     const form = windowElement.querySelector('.private-composer');
+    const replyComposer = createReplyComposer(form);
     attachComposerEmojiPicker(form.querySelector('.emoji-trigger'), form.content);
 
     const messageSearch = windowElement.querySelector('.private-message-search');
@@ -136,7 +138,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     async function renderMessages() {
       const previousBottomGap = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight;
       const query = messageSearchInput.value.trim().toLocaleLowerCase();
-      const messages = (await getPrivateMessages(conversation.conversation_id))
+      const allMessages = await getPrivateMessages(conversation.conversation_id);
+      const messageMap = new Map(allMessages.map((message) => [message.message_id, message]));
+      const messages = allMessages
         .filter((message) => !query || message.content.toLocaleLowerCase().includes(query));
       const fragment = document.createDocumentFragment();
       const reactionControllers = new Map();
@@ -156,7 +160,29 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
         const article = document.createElement('article');
         article.className = `private-message ${message.direction}${grouped ? ' is-grouped' : ''}`;
         article.dataset.messageId = message.message_id;
-        article.innerHTML = `<p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time>${message.direction === 'outgoing' && !message.deleted ? '<button class="private-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+        article.innerHTML = `<div class="private-message-reply-slot"></div><p>${escapeHtml(message.deleted ? 'Unsent message' : message.content)}${message.edited_at ? ' <small>(edited)</small>' : ''}</p><time>${formatMessageTime(message.created_at)} · ${escapeHtml(message.status || 'sent')}</time><button class="private-message-menu" aria-label="Message actions">⋯</button>`;
+        if (message.reply_to_message_id) {
+          const parent = messageMap.get(message.reply_to_message_id);
+          const parentAuthor = parent?.sender_id === profile.id
+            ? (profile.display_name || profile.username)
+            : parent?.recipient_username;
+          article.querySelector('.private-message-reply-slot').append(createMessageReplyQuote({
+            messageId: message.reply_to_message_id,
+            authorName: parentAuthor,
+            content: parent ? replyContent(parent) : '',
+            unavailable: !parent,
+            onClick: async () => {
+              if (messageSearchInput.value) {
+                messageSearchInput.value = '';
+                await renderMessages();
+              }
+              const target = messagesEl.querySelector(`[data-message-id="${CSS.escape(message.reply_to_message_id)}"]`);
+              target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              target?.classList.add('message-highlight');
+              window.setTimeout(() => target?.classList.remove('message-highlight'), 1400);
+            }
+          }));
+        }
         if (!message.deleted) {
           const reactions = createMessageReactions({
             type: 'private',
@@ -186,8 +212,16 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       document.querySelector('.chat-context-menu')?.remove();
       const menu = document.createElement('div');
       menu.className = 'chat-context-menu';
-      menu.innerHTML = '<button data-action="copy">Copy text</button><button data-action="edit">Edit</button><button data-action="unsend">Unsend</button><button data-action="delete">Delete locally</button>';
+      menu.innerHTML = `<button data-action="reply">Reply</button><button data-action="copy">Copy text</button>${message.sender_id === profile.id && !message.deleted ? '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>' : ''}<button data-action="delete">Delete locally</button>`;
       positionFloatingMenu(menu, trigger);
+      menu.querySelector('[data-action="reply"]').addEventListener('click', () => {
+        const authorName = message.sender_id === profile.id
+          ? (profile.display_name || profile.username)
+          : message.recipient_username;
+        replyComposer.set(message, authorName);
+        form.content.focus();
+        menu.remove();
+      });
       menu.querySelector('[data-action="copy"]').addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(message.content);
@@ -196,23 +230,13 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
           window.alert(error.message || 'Unable to copy message.');
         }
       });
-      menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
+      menu.querySelector('[data-action="edit"]')?.addEventListener('click', async () => {
         const edited = prompt('Edit private message', message.content);
         if (edited?.trim()) await updatePrivateMessage(message.message_id, { content: edited.trim() });
         await renderMessages();
-        const searchToggle = windowElement.querySelector('.private-search-toggle');
-        searchToggle.addEventListener('click', () => {
-          messageSearch.hidden = !messageSearch.hidden;
-          if (!messageSearch.hidden) messageSearchInput.focus();
-          else {
-            messageSearchInput.value = '';
-            renderMessages();
-          }
-        });
-        messageSearchInput.addEventListener('input', renderMessages);
         menu.remove();
       });
-      menu.querySelector('[data-action="unsend"]').addEventListener('click', async () => {
+      menu.querySelector('[data-action="unsend"]')?.addEventListener('click', async () => {
         if (!confirm('Unsend this private message?')) return;
         await updatePrivateMessage(message.message_id, { deleted:true, content:'' });
         await renderMessages();
@@ -227,6 +251,15 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
     }
 
     await renderMessages();
+    windowElement.querySelector('.private-search-toggle').addEventListener('click', () => {
+      messageSearch.hidden = !messageSearch.hidden;
+      if (!messageSearch.hidden) messageSearchInput.focus();
+      else {
+        messageSearchInput.value = '';
+        renderMessages();
+      }
+    });
+    messageSearchInput.addEventListener('input', renderMessages);
 
     windowElement.querySelector('.private-chat-menu').addEventListener('click', (event) => {
       document.querySelector('.chat-context-menu')?.remove();
@@ -257,6 +290,7 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
         conversation_id: privateConversationId(profile.id, payload.sender_id),
         sender_id: payload.sender_id,
         recipient_id: payload.recipient_id,
+        reply_to_message_id: payload.reply_to_message_id || null,
         recipient_username: payload.sender_username || 'Unknown',
         recipient_avatar_url: payload.sender_avatar_url || null,
         content: payload.content,
@@ -303,8 +337,9 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       sendButton.disabled = true;
       sendButton.textContent = 'Sending…';
       try {
-        await sendPrivateMessage(profile, recipient, content);
+        await sendPrivateMessage(profile, recipient, content, replyComposer.messageId);
         form.reset();
+        replyComposer.clear();
         form.content.style.height = 'auto';
         await renderMessages();
         await refreshConversations();

@@ -7,6 +7,8 @@
 
 @media (hover: none) {
   .report-button,
+  .universal-message-menu,
+  .private-message-menu,
   .room-message-menu,
   .private-delete {
     opacity: 1;

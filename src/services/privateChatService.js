@@ -94,6 +94,7 @@ export async function cachePrivateDatabaseMessage(row, profile) {
     recipient_handle: peer.username,
     recipient_avatar_url: peer.avatar_url || null,
     content: row.content,
+    reply_to_message_id: row.reply_to_message_id || null,
     created_at: row.created_at,
     edited_at: row.edited_at,
     deleted: row.is_deleted,
@@ -116,7 +117,7 @@ export async function syncPrivateMessages(profile) {
       const { data, error } = await supabase
         .from('private_messages')
         .select(`
-          message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at,
+          message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at, reply_to_message_id,
           sender:profiles!private_messages_sender_id_fkey(id, username, display_name, avatar_url),
           recipient:profiles!private_messages_recipient_id_fkey(id, username, display_name, avatar_url)
         `)

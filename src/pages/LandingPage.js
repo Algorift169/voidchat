@@ -1,4 +1,5 @@
 import { validatePassword, validateUsername } from '../utils/validators.js';
+import { createThemeToggle } from '../components/ThemeToggle.js';
 
 export function LandingPage({ onLogin, onRegister }) {
   const root = document.createElement('main');
@@ -23,6 +24,7 @@ export function LandingPage({ onLogin, onRegister }) {
         <button class="primary-button" type="submit">Sign in</button>
       </form>
     </section>`;
+  root.append(createThemeToggle({ floating: true }));
 
   let mode = 'login';
   const form = root.querySelector('#auth-form');

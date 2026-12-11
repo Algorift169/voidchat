@@ -1,4 +1,4 @@
-import { loadMessages, sendMessage, getGlobalRoom, subscribeToMessages } from '../services/chatService.js';
+import { loadMessages, loadMessageById, sendMessage, getGlobalRoom, subscribeToMessages } from '../services/chatService.js';
 import { reportMessage } from '../services/reportService.js';
 import { createPresence } from '../services/presenceService.js';
 import { formatMessageTime, formatDay } from '../utils/formatDate.js';
@@ -17,6 +17,8 @@ import { showChatToast } from '../utils/toast.js';
 import { createMessageReactions } from '../components/MessageReactions.js';
 import { subscribeToMessageReactions } from '../services/messageReactionService.js';
 import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
+import { createMessageReplyQuote, createReplyComposer, replyContent } from '../components/MessageReplies.js';
+import { createThemeToggle } from '../components/ThemeToggle.js';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -43,6 +45,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       <form class="composer"><textarea name="content" maxlength="2000" rows="1" placeholder="${hasGlobalRoom ? 'Message Global Chat' : 'Global Chat is unavailable — use Private Chat or Rooms'}" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Message"></textarea><div class="composer-meta"><button class="emoji-trigger" type="button" aria-label="Insert emoji" aria-expanded="false" title="Insert emoji">☺</button><span class="char-count">0 / 2000</span><button class="send-button" type="submit" ${hasGlobalRoom ? '' : 'disabled'} aria-label="Send message">Send</button></div></form>
     </section>`;
 
+  root.querySelector('.sidebar-brand-row').insertBefore(
+    createThemeToggle({ compact: true }),
+    root.querySelector('.sidebar-toggle')
+  );
   const scroll = root.querySelector('.message-scroll');
   const messagesEl = root.querySelector('.messages');
   const loadMore = root.querySelector('.load-more');
@@ -50,8 +56,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   const textarea = form.content;
   const charCount = root.querySelector('.char-count');
   const sendButton = root.querySelector('.send-button');
+  const replyComposer = createReplyComposer(form);
   attachComposerEmojiPicker(root.querySelector('.emoji-trigger'), textarea);
   const ids = new Set();
+  const messageCache = new Map();
   const universalReactionControllers = new Map();
   let universalReactionChannel = null;
   let oldestCreatedAt = null;
@@ -59,6 +67,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   function renderMessage(message, prepend = false) {
     if (ids.has(message.id)) return;
     ids.add(message.id);
+    messageCache.set(message.id, message);
     const article = document.createElement('article');
     article.className = `message${message.sender_id === profile.id ? ' own' : ''}`;
     article.dataset.id = message.id;
@@ -67,9 +76,10 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       <button class="message-avatar user-profile-trigger" type="button" data-user-id="${message.sender_id}" aria-label="Open profile menu">${message.avatar_url ? `<img src="${escapeHtml(message.avatar_url)}" alt="" />` : initial}</button>
       <div class="message-body">
         <div class="message-meta"><strong>${escapeHtml(message.display_name || message.username || 'Unknown')}</strong><time>${formatDay(message.created_at)} · ${formatMessageTime(message.created_at)}</time></div>
+        <div class="message-reply-slot"></div>
         <p>${escapeHtml(message.is_deleted ? 'This message was deleted.' : message.content)}</p>
       </div>
-      ${message.sender_id !== profile.id && !message.is_deleted ? `<button class="report-button" title="Report message" aria-label="Report message">Report</button>` : ''}${message.sender_id === profile.id && !message.is_deleted ? '<button class="universal-message-menu" aria-label="Message actions">⋯</button>' : ''}`;
+      ${message.sender_id !== profile.id && !message.is_deleted ? `<button class="report-button" title="Report message" aria-label="Report message">Report</button>` : ''}<button class="universal-message-menu" aria-label="Message actions">⋯</button>`;
     if (!message.is_deleted) {
       const reactions = createMessageReactions({
         type: 'universal',
@@ -93,7 +103,53 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     });
     article.querySelector('.user-profile-trigger')?.addEventListener('click', (event) => openUserMenu(message, event.currentTarget));
     article.querySelector('.universal-message-menu')?.addEventListener('click', (event) => openUniversalMessageMenu(message, event.currentTarget));
-    prepend ? messagesEl.prepend(article) : messagesEl.appendChild(article);
+    if (prepend) {
+      const createdAt = new Date(message.created_at).getTime();
+      const nextMessage = [...messagesEl.children].find((item) => {
+        const existing = messageCache.get(item.dataset.id);
+        return existing && new Date(existing.created_at).getTime() > createdAt;
+      });
+      messagesEl.insertBefore(article, nextMessage || null);
+    } else {
+      messagesEl.appendChild(article);
+    }
+    if (message.reply_to_message_id) void renderReplyQuote(message, article);
+  }
+
+  async function renderReplyQuote(message, article) {
+    try {
+      const parent = messageCache.get(message.reply_to_message_id)
+        || await loadMessageById(message.reply_to_message_id);
+      if (!article.isConnected) return;
+      if (parent) messageCache.set(parent.id, parent);
+      article.querySelector('.message-reply-slot')?.append(createMessageReplyQuote({
+        messageId: message.reply_to_message_id,
+        authorName: parent?.display_name || parent?.username,
+        content: parent ? replyContent(parent) : '',
+        unavailable: !parent,
+        onClick: () => jumpToMessage(message.reply_to_message_id)
+      }));
+    } catch (error) {
+      showChatToast({ title: 'Reply preview unavailable', body: error.message || 'Unable to load the original message.', badge: '!' });
+    }
+  }
+
+  async function jumpToMessage(messageId) {
+    try {
+      let target = messagesEl.querySelector(`[data-id="${CSS.escape(messageId)}"]`);
+      if (!target) {
+        let message = messageCache.get(messageId);
+        if (!message) message = await loadMessageById(messageId);
+        if (!message) return;
+        renderMessage(message, true);
+        target = messagesEl.querySelector(`[data-id="${CSS.escape(messageId)}"]`);
+      }
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target?.classList.add('message-highlight');
+      window.setTimeout(() => target?.classList.remove('message-highlight'), 1400);
+    } catch (error) {
+      showChatToast({ title: 'Unable to open original message', body: error.message || 'The message could not be loaded.', badge: '!' });
+    }
   }
 
   async function initialLoad() {
@@ -102,6 +158,11 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       return;
     }
     try {
+      messagesEl.replaceChildren();
+      ids.clear();
+      messageCache.clear();
+      universalReactionControllers.clear();
+      oldestCreatedAt = null;
       const messages = await loadMessages(room.id);
       messages.forEach(renderMessage);
       if (messages.length) oldestCreatedAt = messages[0].created_at;
@@ -149,8 +210,9 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     sendButton.disabled = true;
     sendButton.textContent = 'Sending…';
     try {
-      await sendMessage(room.id, content);
+      await sendMessage(room.id, content, replyComposer.messageId);
       textarea.value = '';
+      replyComposer.clear();
       textarea.style.height = 'auto';
       charCount.textContent = '0 / 2000';
     } catch (error) {
@@ -165,8 +227,13 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     document.querySelector('.chat-context-menu')?.remove();
     const menu = document.createElement('div');
     menu.className = 'chat-context-menu';
-    menu.innerHTML = '<button data-action="copy">Copy text</button><button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>';
+    menu.innerHTML = `<button data-action="reply">Reply</button><button data-action="copy">Copy text</button>${message.sender_id === profile.id && !message.is_deleted ? '<button data-action="edit">Edit</button><button data-action="unsend">Unsend</button>' : ''}`;
     positionFloatingMenu(menu, trigger);
+    menu.querySelector('[data-action="reply"]').addEventListener('click', () => {
+      replyComposer.set(message, message.display_name || message.username || 'Unknown');
+      textarea.focus();
+      menu.remove();
+    });
     menu.querySelector('[data-action="copy"]').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(message.content);
@@ -175,7 +242,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         window.alert(error.message || 'Unable to copy message.');
       }
     });
-    menu.querySelector('[data-action="edit"]').addEventListener('click', async () => {
+    menu.querySelector('[data-action="edit"]')?.addEventListener('click', async () => {
       const content = prompt('Edit message', message.content);
       if (content?.trim()) {
         const { error } = await supabase.from('messages').update({ content:content.trim(), edited_at:new Date().toISOString() }).eq('id', message.id).eq('sender_id', profile.id);
@@ -183,7 +250,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
       }
       menu.remove();
     });
-    menu.querySelector('[data-action="unsend"]').addEventListener('click', async () => {
+    menu.querySelector('[data-action="unsend"]')?.addEventListener('click', async () => {
       if (!confirm('Unsend this message?')) return;
       const { error } = await supabase.from('messages').update({ is_deleted:true, content:'', edited_at:new Date().toISOString() }).eq('id', message.id).eq('sender_id', profile.id);
       if (error) alert(error.message); else await initialLoad();
@@ -448,6 +515,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
         recipient_handle: payload.sender_username || 'unknown',
         recipient_avatar_url: payload.sender_avatar_url || null,
         content: payload.content,
+        reply_to_message_id: payload.reply_to_message_id || null,
         created_at: payload.created_at,
         direction: 'incoming',
         status: 'delivered',

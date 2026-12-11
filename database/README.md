@@ -26,6 +26,7 @@ Run each file in the Supabase SQL Editor in this order:
 21. `migrations/20_room_lifecycle_rpc_permissions.sql`
 22. `migrations/21_persistent_private_and_room_messages.sql`
 23. `migrations/22_persistent_message_reactions.sql`
+24. `migrations/23_message_replies.sql`
 
 ## Communication sections
 
@@ -33,6 +34,7 @@ Run each file in the Supabase SQL Editor in this order:
 - Private Chat stores messages in `private_messages`; participants can read their messages, and only the sender can edit or unsend them. The `mark_private_conversation_read` RPC lets recipients mark incoming messages read. IndexedDB remains a local cache and preserves device-local deletions.
 - Rooms use `rooms` and `room_members`. Room IDs are stored in `rooms.room_code`; joining uses a security-definer RPC that validates the Room ID before adding membership. Room messages persist in `room_messages` and are readable only by room members.
 - Message reactions are stored in type-specific reaction tables with uniqueness constraints, parent-message authorization, and Realtime publication. Apply migration 22 before deploying clients that use reactions.
+- Message replies store a same-chat parent ID in each message table. Apply migration 23 before deploying clients that use replies.
 
 ## Universal Chat scheduled cleanup
 
@@ -50,6 +52,7 @@ The SQL files are deliberately separate from JavaScript. Run them once against t
 - Realtime: safe publication setup.
 - Migration 21: persistent private and room messages, participant/member RLS, read receipts, and Realtime publication.
 - Migration 22: persistent reactions for Universal Chat, private messages, and rooms, with parent access policies.
+- Migration 23: persisted replies across Universal Chat, private conversations, and rooms, with same-chat target validation.
 - Seed: Global Chat room only.
 
 ## Authentication files

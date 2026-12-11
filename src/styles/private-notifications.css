@@ -13,12 +13,12 @@
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: #f23f42;
-  color: #ffffff;
+  background: var(--badge-background);
+  color: var(--badge-text);
   font-size: .7rem;
   font-weight: 800;
   line-height: 1;
-  box-shadow: 0 2px 8px rgba(242, 63, 66, .45);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .2);
 }
 
 .nav-unread-badge[hidden] {
@@ -34,8 +34,8 @@
   display: grid;
   place-items: center;
   border-radius: 999px;
-  background: #f23f42;
-  color: #ffffff;
+  background: var(--badge-background);
+  color: var(--badge-text);
   font-size: .72rem;
   font-weight: 800;
 }
@@ -45,8 +45,8 @@
 }
 
 .private-open b {
-  background: #f23f42;
-  color: #ffffff;
+  background: var(--badge-background);
+  color: var(--badge-text);
 }
 
 .chat-toast-container {
@@ -71,7 +71,7 @@
   border: 1px solid var(--border);
   border-left: 3px solid var(--primary);
   border-radius: 8px;
-  background: rgba(17, 17, 27, .96);
+  background: var(--surface-elevated);
   color: var(--text);
   text-align: left;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .45);

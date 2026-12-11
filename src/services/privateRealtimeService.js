@@ -57,7 +57,7 @@ export async function privateInboxChannel(profile, onMessage) {
   return subscribeChannel(channel);
 }
 
-export async function sendPrivateMessage(profile, recipient, content) {
+export async function sendPrivateMessage(profile, recipient, content, replyToMessageId = null) {
   const message = {
     message_id: crypto.randomUUID(),
     conversation_id: privateConversationId(profile.id, recipient.id),
@@ -84,9 +84,10 @@ export async function sendPrivateMessage(profile, recipient, content) {
         message_id: message.message_id,
         sender_id: profile.id,
         recipient_id: recipient.id,
-        content
+        content,
+        reply_to_message_id: replyToMessageId
       })
-      .select('message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at')
+      .select('message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at, reply_to_message_id')
       .single();
     if (result.error) throw result.error;
     data = result.data;

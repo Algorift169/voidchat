@@ -277,11 +277,18 @@ body,
 }
 
 .message {
+  width: fit-content;
+  max-width: min(82%, 760px);
+  align-self: flex-start;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
   box-shadow: var(--card-shadow);
   padding: .75rem .8rem;
+}
+
+.message.own {
+  align-self: flex-end;
 }
 
 .message:hover {

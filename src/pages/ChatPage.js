@@ -253,7 +253,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     });
     menu.querySelector('[data-action="unsend"]')?.addEventListener('click', async () => {
       if (!confirm('Unsend this message?')) return;
-      const { error } = await supabase.from('messages').update({ is_deleted:true, content:'', edited_at:new Date().toISOString() }).eq('id', message.id).eq('sender_id', profile.id);
+      const { error } = await supabase.from('messages').update({ is_deleted:true, content:'This message was deleted.', edited_at:new Date().toISOString() }).eq('id', message.id).eq('sender_id', profile.id);
       if (error) alert(error.message); else await initialLoad();
       menu.remove();
     });

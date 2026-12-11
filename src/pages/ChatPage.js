@@ -19,6 +19,7 @@ import { subscribeToMessageReactions } from '../services/messageReactionService.
 import { attachComposerEmojiPicker } from '../components/ComposerEmojiPicker.js';
 import { createMessageReplyQuote, createReplyComposer, replyContent } from '../components/MessageReplies.js';
 import { createThemeToggle } from '../components/ThemeToggle.js';
+import logoUrl from '../styles/logo.png';
 
 export async function ChatPage({ profile: initialProfile, onLogout }) {
   let profile = initialProfile;
@@ -34,7 +35,7 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
   if (localStorage.getItem('voidchat-sidebar-collapsed') === 'true') root.classList.add('sidebar-collapsed');
   root.innerHTML = `
     <aside class="sidebar">
-      <div class="sidebar-brand-row"><div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div><button class="sidebar-toggle" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button></div>
+      <div class="sidebar-brand-row"><div class="brand-lockup"><img src="${logoUrl}" alt="" /><span>VoidChat</span></div><button class="sidebar-toggle" type="button" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button></div>
       <nav class="communication-nav"><button class="section-nav active" data-section="universal" aria-current="page"><span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 16h14M9 4 7 20m10-16-2 16"/></svg></span><span>Universal Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="private"><span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.4-.8L4 20l1.8-4.1A7.5 7.5 0 1 1 20 11.5Z"/></svg></span><span>Private Chat</span><b class="nav-unread-badge" hidden>0</b></button><button class="section-nav" data-section="rooms"><span class="room-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></svg></span><span>Rooms</span><b class="nav-unread-badge" hidden>0</b></button></nav>
       <div class="online-section"><div class="section-label">Online <span class="online-count">0</span></div><ul class="online-users"></ul></div>
       <div class="current-user"><button class="open-profile" aria-label="Open profile settings" title="Profile settings">${avatarMarkup(profile)}</button><button class="open-profile-details" title="Profile settings"><strong>${escapeHtml(profile.display_name || profile.username)}</strong><span>@${escapeHtml(profile.username)}</span></button><button class="logout-button" aria-label="Log out" title="Log out">↪</button></div>

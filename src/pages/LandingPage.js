@@ -1,17 +1,18 @@
 import { validatePassword, validateUsername } from '../utils/validators.js';
 import { createThemeToggle } from '../components/ThemeToggle.js';
+import logoUrl from '../styles/logo.png';
 
 export function LandingPage({ onLogin, onRegister }) {
   const root = document.createElement('main');
   root.className = 'auth-shell';
   root.innerHTML = `
     <section class="auth-intro">
-      <div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div>
+      <div class="brand-lockup"><img src="${logoUrl}" alt="" /><span>VoidChat</span></div>
       <h1>Talk Without Identity.</h1>
       <p>A quiet, shared room for conversation without profiles, followers, or personal details.</p>
     </section>
     <section class="auth-card" aria-label="Authentication">
-      <div class="auth-mobile-brand"><div class="brand-lockup"><img src="./assets/logo.svg" alt="" /><span>VoidChat</span></div></div>
+      <div class="auth-mobile-brand"><div class="brand-lockup"><img src="${logoUrl}" alt="" /><span>VoidChat</span></div></div>
       <div class="auth-tabs">
         <button class="auth-tab active" data-tab="login">Sign in</button>
         <button class="auth-tab" data-tab="register">Sign up</button>

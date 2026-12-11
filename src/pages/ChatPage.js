@@ -395,8 +395,17 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
 
   async function openUserMenu(message, trigger) {
     if (document.querySelector('.user-profile-menu')) document.querySelector('.user-profile-menu').remove();
-    const user = await getProfileById(message.sender_id);
-    if (!user) return;
+    let user;
+    try {
+      user = await getProfileById(message.sender_id);
+    } catch (error) {
+      showChatToast({ title: 'Profile unavailable', body: error.message || 'Unable to load this profile.', badge: '!' });
+      return;
+    }
+    if (!user) {
+      showChatToast({ title: 'Profile unavailable', body: 'This profile could not be found.', badge: '!' });
+      return;
+    }
     const menu = document.createElement('div');
     menu.className = 'user-profile-menu';
     menu.innerHTML = `
@@ -411,7 +420,8 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
     positionFloatingMenu(menu, trigger, { alignRight: false });
 
     menu.querySelector('[data-action="view"]').addEventListener('click', () => {
-      menu.querySelector('.user-profile-card').classList.toggle('expanded');
+      menu.remove();
+      openPublicProfile(user, trigger);
     });
     menu.querySelector('[data-action="direct"]').addEventListener('click', async () => {
       menu.remove();
@@ -633,6 +643,60 @@ export async function ChatPage({ profile: initialProfile, onLogout }) {
 function avatarMarkup(profile) {
   if (profile.avatar_url) return `<img src="${escapeHtml(profile.avatar_url)}" alt="" />`;
   return escapeHtml((profile.display_name || profile.username).slice(0, 1).toUpperCase());
+}
+
+function openPublicProfile(user, trigger) {
+  const modal = document.createElement('div');
+  modal.className = 'profile-modal-backdrop public-profile-backdrop';
+  const displayName = user.display_name || user.username;
+  const joinedDate = user.created_at ? new Date(user.created_at) : null;
+  const joined = joinedDate && !Number.isNaN(joinedDate.getTime())
+    ? joinedDate.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+    : 'Unknown';
+  const socialLinks = [
+    ['Social link 1', user.social_link_1],
+    ['Social link 2', user.social_link_2]
+  ].map(([label, value]) => ({ label, url: safeProfileUrl(value) })).filter((link) => link.url);
+
+  modal.innerHTML = `
+    <section class="profile-modal public-profile-modal" role="dialog" aria-modal="true" aria-labelledby="public-profile-title">
+      <header><div><h2 id="public-profile-title">User profile</h2><p>Joined ${escapeHtml(joined)}</p></div><button class="profile-close" type="button" aria-label="Close profile">×</button></header>
+      <div class="public-profile-content">
+        <div class="public-profile-identity">
+          <div class="public-profile-avatar">${user.avatar_url ? `<img src="${escapeHtml(user.avatar_url)}" alt="" />` : escapeHtml(displayName.slice(0, 1).toUpperCase())}</div>
+          <div><h3>${escapeHtml(displayName)}</h3><span>@${escapeHtml(user.username)}</span></div>
+        </div>
+        <p class="public-profile-bio">${user.bio ? escapeHtml(user.bio) : 'This user has not added a bio yet.'}</p>
+        ${socialLinks.length ? `<nav class="public-profile-links" aria-label="Social links">${socialLinks.map(({ label, url }) => `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer"><span>${label}</span><strong>${escapeHtml(url.hostname)}</strong></a>`).join('')}</nav>` : ''}
+      </div>
+    </section>`;
+
+  const close = () => {
+    modal.remove();
+    document.removeEventListener('keydown', handleKeydown);
+    if (trigger.isConnected) trigger.focus({ preventScroll: true });
+  };
+  const handleKeydown = (event) => {
+    if (event.key === 'Escape') close();
+  };
+
+  modal.querySelector('.profile-close').addEventListener('click', close);
+  modal.addEventListener('click', (event) => {
+    if (event.target === modal) close();
+  });
+  document.addEventListener('keydown', handleKeydown);
+  document.body.appendChild(modal);
+  modal.querySelector('.profile-close').focus();
+}
+
+function safeProfileUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 function escapeHtml(value) {

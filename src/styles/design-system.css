@@ -416,6 +416,93 @@ body,
   padding: 1.6rem;
 }
 
+.public-profile-backdrop {
+  z-index: 90;
+}
+
+.public-profile-modal {
+  width: min(480px, 100%);
+}
+
+.public-profile-content {
+  display: grid;
+  gap: 1rem;
+  padding: 1.25rem;
+}
+
+.public-profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.public-profile-avatar {
+  width: 76px;
+  height: 76px;
+  flex: 0 0 76px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--avatar-bg);
+  color: var(--text);
+  font-size: 1.5rem;
+  font-weight: 750;
+}
+
+.public-profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.public-profile-identity h3 {
+  margin: 0 0 .25rem;
+  overflow-wrap: anywhere;
+  font-size: 1.15rem;
+}
+
+.public-profile-identity span {
+  color: var(--muted);
+}
+
+.public-profile-bio {
+  margin: 0;
+  color: var(--text);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.public-profile-links {
+  display: grid;
+  gap: .55rem;
+}
+
+.public-profile-links a {
+  display: grid;
+  gap: .2rem;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-secondary);
+  color: var(--text);
+  padding: .65rem .8rem;
+  text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.public-profile-links a:hover {
+  border-color: var(--muted-strong);
+  background: var(--surface-hover);
+}
+
+.public-profile-links span {
+  color: var(--muted);
+  font-size: .75rem;
+}
+
 .composer-meta {
   position: relative;
 }

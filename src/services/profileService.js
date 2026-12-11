@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabaseClient.js';
 export async function getProfileById(profileId) {
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, display_name, bio, avatar_url, social_link_1, social_link_2, account_status')
+    .select('id, username, display_name, bio, avatar_url, social_link_1, social_link_2, account_status, created_at')
     .eq('id', profileId)
     .maybeSingle();
   if (error) throw error;

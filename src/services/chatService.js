@@ -24,11 +24,12 @@ export async function loadMessages(roomId, before) {
 }
 
 export async function sendMessage(roomId, content, replyToMessageId = null) {
-  const { data, error } = await supabase.rpc('send_message', {
+  const parameters = {
     p_room_id: roomId,
-    p_content: content,
-    p_reply_to_message_id: replyToMessageId
-  });
+    p_content: content
+  };
+  if (replyToMessageId) parameters.p_reply_to_message_id = replyToMessageId;
+  const { data, error } = await supabase.rpc('send_message', parameters);
   if (error) throw error;
   return data;
 }

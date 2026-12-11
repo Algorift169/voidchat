@@ -69,6 +69,7 @@ export async function sendPrivateMessage(profile, recipient, content, replyToMes
     recipient_handle: recipient.username,
     recipient_avatar_url: recipient.avatar_url || null,
     content,
+    reply_to_message_id: replyToMessageId,
     created_at: new Date().toISOString(),
     direction: 'outgoing',
     status: 'sending',
@@ -78,16 +79,17 @@ export async function sendPrivateMessage(profile, recipient, content, replyToMes
   await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.display_name || recipient.username, recipient_handle: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
   let data;
   try {
+    const row = {
+      message_id: message.message_id,
+      sender_id: profile.id,
+      recipient_id: recipient.id,
+      content
+    };
+    if (replyToMessageId) row.reply_to_message_id = replyToMessageId;
     const result = await supabase
       .from('private_messages')
-      .insert({
-        message_id: message.message_id,
-        sender_id: profile.id,
-        recipient_id: recipient.id,
-        content,
-        reply_to_message_id: replyToMessageId
-      })
-      .select('message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at, reply_to_message_id')
+      .insert(row)
+      .select('message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at')
       .single();
     if (result.error) throw result.error;
     data = result.data;
@@ -96,5 +98,5 @@ export async function sendPrivateMessage(profile, recipient, content, replyToMes
     await savePrivateMessage({ ...message, recipient_id: recipient.id, recipient_username: recipient.display_name || recipient.username, recipient_handle: recipient.username, recipient_avatar_url: recipient.avatar_url || null });
     throw error;
   }
-  return cachePrivateDatabaseMessage({ ...data, sender: profile, recipient }, profile);
+  return cachePrivateDatabaseMessage({ ...data, reply_to_message_id: replyToMessageId, sender: profile, recipient }, profile);
 }

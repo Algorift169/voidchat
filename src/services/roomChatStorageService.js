@@ -1,7 +1,9 @@
 import { supabase } from '../lib/supabaseClient.js';
+import { isReplyColumnUnavailable } from './replySchemaSupport.js';
 
 const DB_NAME = 'voidchat-rooms';
 const DB_VERSION = 2;
+let roomReplyColumnAvailable = true;
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -49,13 +51,22 @@ export async function syncRoomMessages(roomId) {
   const pageSize = 500;
   let offset = 0;
   while (true) {
+    const messageColumns = [
+      'message_id, room_id, sender_id, content, created_at, edited_at, is_deleted',
+      ...(roomReplyColumnAvailable ? ['reply_to_message_id'] : []),
+      'sender:profiles!room_messages_sender_id_fkey(username, display_name)'
+    ].join(', ');
     const { data, error } = await supabase
       .from('room_messages')
-      .select('message_id, room_id, sender_id, content, created_at, edited_at, is_deleted, reply_to_message_id, sender:profiles!room_messages_sender_id_fkey(username, display_name)')
+      .select(messageColumns)
       .eq('room_id', roomId)
       .order('created_at', { ascending: true })
       .order('message_id', { ascending: true })
       .range(offset, offset + pageSize - 1);
+    if (error && roomReplyColumnAvailable && isReplyColumnUnavailable(error)) {
+      roomReplyColumnAvailable = false;
+      continue;
+    }
     if (error) throw error;
     for (const row of data || []) await saveRoomMessage(normalizeRoomMessage(row));
     if (!data || data.length < pageSize) return getRoomMessages(roomId);

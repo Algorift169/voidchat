@@ -93,7 +93,15 @@ export async function PrivateChatPage({ profile, initialRecipient = null, onUnre
       await refreshConversations();
     }));
 
-    list.querySelectorAll('.private-open').forEach((button) => button.addEventListener('click', () => openConversation(conversations.find((conversation) => conversation.conversation_id === button.closest('.private-conversation').dataset.id))));
+    list.querySelectorAll('.private-open').forEach((button) => button.addEventListener('click', async () => {
+      const conversation = conversations.find((item) => item.conversation_id === button.closest('.private-conversation').dataset.id);
+      if (!conversation) return;
+      try {
+        await openConversation(conversation);
+      } catch (error) {
+        window.alert(error.message || 'Unable to open private chat.');
+      }
+    }));
   }
 
   async function openConversation(conversation) {

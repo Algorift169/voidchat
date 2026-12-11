@@ -1,8 +1,10 @@
 import { supabase } from '../lib/supabaseClient.js';
+import { isReplyColumnUnavailable } from './replySchemaSupport.js';
 
 const DB_NAME = 'voidchat-private';
 const DB_VERSION = 2;
 const privateMessageSyncs = new Map();
+let privateReplyColumnAvailable = true;
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -114,17 +116,23 @@ export async function syncPrivateMessages(profile) {
     const pageSize = 500;
     let offset = 0;
     while (true) {
+      const messageColumns = [
+        'message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at',
+        ...(privateReplyColumnAvailable ? ['reply_to_message_id'] : []),
+        'sender:profiles!private_messages_sender_id_fkey(id, username, display_name, avatar_url)',
+        'recipient:profiles!private_messages_recipient_id_fkey(id, username, display_name, avatar_url)'
+      ].join(', ');
       const { data, error } = await supabase
         .from('private_messages')
-        .select(`
-          message_id, sender_id, recipient_id, content, created_at, edited_at, is_deleted, read_at, reply_to_message_id,
-          sender:profiles!private_messages_sender_id_fkey(id, username, display_name, avatar_url),
-          recipient:profiles!private_messages_recipient_id_fkey(id, username, display_name, avatar_url)
-        `)
+        .select(messageColumns)
         .or(`sender_id.eq.${profile.id},recipient_id.eq.${profile.id}`)
         .order('created_at', { ascending: true })
         .order('message_id', { ascending: true })
         .range(offset, offset + pageSize - 1);
+      if (error && privateReplyColumnAvailable && isReplyColumnUnavailable(error)) {
+        privateReplyColumnAvailable = false;
+        continue;
+      }
       if (error) throw error;
       for (const row of data || []) await cachePrivateDatabaseMessage(row, profile);
       if (!data || data.length < pageSize) return;
